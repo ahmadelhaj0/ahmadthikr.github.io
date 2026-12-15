@@ -524,12 +524,17 @@ async function renderSettings() {
     try {
       if (!on) { await enablePush(); toast('تفعّلت ✓'); renderSettings(); }
       else if (NATIVE) {
-        await NP.LN.schedule({ notifications: [{ id: 999, title: '✅ الإشعارات شغّالة', body: 'رح نذكّرك بالصلاة والأذكار إن شاء الله 🤍', channelId: 'prayers', smallIcon: 'ic_stat_icon', schedule: { at: new Date(Date.now() + 3000) } }] });
-        toast('رح يوصلك إشعار بعد ٣ ثواني ✓'); api('/push/test', { method: 'POST' }).catch(() => {});
-        setTimeout(renderInbox, 4000);
+        const perm = await NP.LN.checkPermissions();
+        if (perm.display !== 'granted') { await nativeEnable(); }
+        // فوراً (بلا توقيت) — أضمن عالتلفونات يلّي بتأخّر الإشعارات
+        await NP.LN.schedule({ notifications: [{ id: 999, title: '✅ الإشعارات شغّالة', body: 'رح نذكّرك بالصلاة والأذكار إن شاء الله 🤍', channelId: 'prayers', smallIcon: 'ic_stat_icon' }] });
+        toast('انبعت إشعار تجربة ✓ (شوف فوق)');
+        // وكمان من السيرفر (Firebase) — لنتأكّد إنو تذكير الأصحاب بيوصل
+        setTimeout(() => api('/push/test', { method: 'POST' }).then(r => toast(r.sent ? 'ووصل كمان إشعار من السيرفر ✓' : 'إشعار السيرفر ما وصل — Firebase لسّا مش مربوط')).catch(e => toast('السيرفر: ' + e.message)), 2500);
+        setTimeout(renderInbox, 1500);
       } else { const r = await api('/push/test', { method: 'POST' }); toast(r.sent ? 'انبعت إشعار تجربة ✓' : 'ما وصل — جرّب فعّلها من جديد'); }
     }
-    catch (e) { toast(e.message); }
+    catch (e) { toast('ما زبط: ' + (e.message || e)); }
   };
   $('#sOut').onclick = logout;
   if (NATIVE) {
