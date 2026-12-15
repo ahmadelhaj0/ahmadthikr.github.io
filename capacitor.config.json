@@ -1,0 +1,23 @@
+{
+  "appId": "io.github.ahmadelhaj0.thikr",
+  "appName": "ذِكر",
+  "webDir": "docs",
+  "android": {
+    "backgroundColor": "#0f3d2e"
+  },
+  "plugins": {
+    "LocalNotifications": {
+      "smallIcon": "ic_stat_icon",
+      "iconColor": "#0f3d2e"
+    },
+    "PushNotifications": {
+      "presentationOptions": [
+        "alert",
+        "sound"
+      ]
+    },
+    "SystemBars": {
+      "style": "DARK"
+    }
+  }
+}
