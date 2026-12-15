@@ -147,7 +147,7 @@ function detectLocation() {
         city = g.address?.city || g.address?.town || g.address?.village || g.address?.state || '';
       } catch {}
       const r = await api('/me', { method: 'PUT', body: { lat, lng, city, tz: Intl.DateTimeFormat().resolvedOptions().timeZone } });
-      S.user = r.user; res();
+      S.user = r.user; nativeSchedule(); res();
     }, () => rej(new Error('ما قدرنا نحدد موقعك — سمحلنا بالموقع أو حطّو يدويًا بالإعدادات')), { enableHighAccuracy: false, timeout: 15000 });
   });
 }
@@ -156,6 +156,7 @@ function detectLocation() {
 function b64ToU8(b) { const p = '='.repeat((4 - b.length % 4) % 4); const s = atob((b + p).replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from([...s].map(c => c.charCodeAt(0))); }
 function pushSupported() { return 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window; }
 async function enablePush() {
+  if (NATIVE) return nativeEnable();
   if (!pushSupported()) throw new Error(isIOS ? 'عالآيفون لازم تضيف التطبيق عالشاشة الرئيسية أوّل' : 'المتصفح ما بيدعم الإشعارات');
   const perm = await Notification.requestPermission();
   if (perm !== 'granted') throw new Error('لازم تسمح بالإشعارات من إعدادات الجهاز');
@@ -165,8 +166,124 @@ async function enablePush() {
   await api('/push/subscribe', { method: 'POST', body: { subscription: sub.toJSON() } });
 }
 async function pushOn() {
+  if (NATIVE) { try { return (await NP.LN.checkPermissions()).display === 'granted'; } catch { return false; } }
   if (!pushSupported() || Notification.permission !== 'granted') return false;
   const reg = await navigator.serviceWorker.ready; return !!(await reg.pushManager.getSubscription());
+}
+
+// ============ تطبيق الأندرويد (Capacitor): إشعارات عالتلفون + منبّه ============
+const NATIVE = !!window.Capacitor?.isNativePlatform?.();
+const NP = NATIVE ? {
+  LN: Capacitor.registerPlugin('LocalNotifications'),
+  PN: Capacitor.registerPlugin('PushNotifications'),
+  App: Capacitor.registerPlugin('App'),
+  Share: Capacitor.registerPlugin('Share'),
+  Alarm: Capacitor.registerPlugin('PrayerAlarm'),
+  Widget: Capacitor.registerPlugin('ThikrWidget'),
+} : null;
+const SITE_URL = CFG.SITE_URL || (NATIVE ? 'https://ahmadelhaj0.github.io/' : location.origin + location.pathname);
+const PRAYERS5 = [['fajr', 'الفجر'], ['dhuhr', 'الظهر'], ['asr', 'العصر'], ['maghrib', 'المغرب'], ['isha', 'العشاء']];
+const MSG = {
+  m1: ['صباح النور ☀️ أذكار الصباح جاهزة — خمس دقايق بيحموا نهارك كلّو', 'بلّش نهارك بذكر الله 🌅 أذكار الصباح بتستناك', 'قبل ما تنشغل… اذكر ربّك بيذكرك 🤍 «فاذكروني أذكركم»'],
+  m2: ['لليوم ما قريت أذكار الصباح 🌤️ لسّا في وقت، ولا تخلّي الشيطان يربح هالجولة 💪', 'نهارك ناقصو شي صغير… أذكار الصباح! دقايق وبتحسّ بالفرق 🤍', 'يا بطل، أذكار الصباح لسّا ما انقرت 🌿 قوم هلّق قبل ما يروح الوقت'],
+  e1: ['مسا الخير 🌇 دخل وقت أذكار المساء، حصّن ليلتك', 'أذكار المساء جاهزة 🌙 خمس دقايق لراحة البال', 'الشمس عم تغيب… ختام نهارك بذكر الله أحلى 🤍'],
+  e2: ['لليوم ما قريت أذكار المساء 🌙 لا تنام قبل ما تحصّن حالك', 'ليلتك بتستاهل حماية — أذكار المساء بتاخد دقايق بس 🤍', 'خلّيك ثابت! ما تكسر السلسلة اليوم 🔥 أذكار المساء بتستناك'],
+};
+const pickMsg = (k, n) => MSG[k][n % MSG[k].length];
+function alarmPrefs() { try { return JSON.parse(localStorage.getItem('alarms') || '{}'); } catch { return {}; } }
+
+// بيحسب كل الإشعارات والمنبّهات لـ ٧ أيام جايين (بلا نت، من المواقيت المحسوبة عالتلفون)
+function buildNativeSchedule(now = Date.now()) {
+  const u = S.user, notes = [], alarms = [];
+  if (!u || u.lat == null) return { notes, alarms };
+  const ap = alarmPrefs();
+  for (let d = 0; d < 7; d++) {
+    const t = localPrayerTimes(d); if (!t) break;
+    PRAYERS5.forEach(([k, name], i) => {
+      const at = +t[k]; if (at <= now) return;
+      const title = `🕌 حان وقت صلاة ${name}`, body = k === 'fajr' ? 'الصلاة خير من النوم 🤍' : 'أرحنا بها يا بلال 🤍';
+      if (ap[k]) alarms.push({ id: d * 10 + i + 1, at, title, body });
+      else if (u.notify_prayers) notes.push({ id: d * 100 + i + 1, title, body, at, url: '#home' });
+    });
+    if (u.notify_adhkar) {
+      const rules = [
+        ['morning', 'm1', +t.fajr + 20 * 60e3, '🌅 أذكار الصباح', 10],
+        ['morning', 'm2', +t.sunrise + 90 * 60e3, '⏰ لليوم ما قريت أذكار الصباح', 11],
+        ['evening', 'e1', +t.asr + 20 * 60e3, '🌇 أذكار المساء', 12],
+        ['evening', 'e2', +t.maghrib + 45 * 60e3, '🌙 لليوم ما قريت أذكار المساء', 13],
+      ];
+      for (const [kind, k, at, title, n] of rules) {
+        if (at <= now) continue;
+        if (d === 0 && S.stats?.today?.[kind]) continue; // قراها اليوم: ما في داعي نذكّرو
+        notes.push({ id: d * 100 + n, title, body: pickMsg(k, d), at, url: `#read-${kind}` });
+      }
+    }
+  }
+  return { notes, alarms };
+}
+// الودجت: منبعتلو المواقيت لـ ٣٠ يوم، والأذكار، وشو انقرا اليوم
+async function nativeWidgets() {
+  if (!NATIVE || !S.user) return;
+  try {
+    const days = [];
+    if (S.user.lat != null) for (let d = 0; d < 30; d++) {
+      const t = localPrayerTimes(d); if (!t) break;
+      const key = new Intl.DateTimeFormat('en-CA', { timeZone: S.user.tz || undefined }).format(new Date(Date.now() + d * 86400e3));
+      days.push({ d: key, t: ['fajr', 'sunrise', 'dhuhr', 'asr', 'maghrib', 'isha'].map(k => +t[k]) });
+    }
+    const pack = kind => adhkarFor(kind).map(x => ({ t: x.title, x: x.text, c: x.count }));
+    const done = { [localDay()]: { morning: !!S.stats?.today?.morning, evening: !!S.stats?.today?.evening } };
+    await NP.Widget.update({ days, city: S.user.city || '', adhkar: { morning: pack('morning'), evening: pack('evening') }, done });
+  } catch (e) { console.error('widget', e); }
+}
+// الأذكار يلّي خلصت من الودجت: منبعتها للسيرفر
+async function takeWidgetCompletions() {
+  if (!NATIVE) return;
+  try {
+    const { items } = await NP.Widget.takeCompletions();
+    if (!items?.length) return;
+    localStorage.setItem('queue', JSON.stringify([...queue(), ...items]));
+    for (const it of items) if (it.day === localDay() && S.stats?.today) S.stats.today[it.kind] = true;
+    await flushQueue();
+  } catch (e) { console.error('widget sync', e); }
+}
+async function nativeSchedule() {
+  if (!NATIVE || !S.user) return;
+  nativeWidgets();
+  try {
+    const { notes, alarms } = buildNativeSchedule();
+    await NP.Alarm.setAlarms({ alarms });
+    if ((await NP.LN.checkPermissions()).display !== 'granted') return;
+    const pend = await NP.LN.getPending();
+    if (pend.notifications?.length) await NP.LN.cancel({ notifications: pend.notifications.map(n => ({ id: n.id })) });
+    if (notes.length) await NP.LN.schedule({ notifications: notes.map(n => ({
+      id: n.id, title: n.title, body: n.body, channelId: 'prayers', smallIcon: 'ic_stat_icon', iconColor: '#0f3d2e',
+      schedule: { at: new Date(n.at), allowWhileIdle: true }, extra: { url: n.url },
+    })) });
+  } catch (e) { console.error('schedule', e); }
+}
+let nativeReady = false;
+async function nativeInit() {
+  if (!NATIVE || nativeReady) return;
+  nativeReady = true;
+  const { LN, PN, App } = NP;
+  try {
+    await LN.createChannel({ id: 'prayers', name: 'الصلاة والأذكار', description: 'مواقيت الصلاة وتذكير الأذكار', importance: 4, visibility: 1, vibration: true });
+    await PN.createChannel({ id: 'nudges', name: 'تذكير الأصحاب', description: 'لما صاحبك يذكّرك', importance: 4, visibility: 1, vibration: true });
+  } catch {}
+  LN.addListener('localNotificationActionPerformed', a => { const u = a.notification?.extra?.url; if (u) location.hash = u; });
+  PN.addListener('registration', t => { rpc('save_fcm_token', { fcm: t.value }).catch(() => {}); });
+  PN.addListener('registrationError', e => console.error('fcm', e));
+  PN.addListener('pushNotificationActionPerformed', a => { const u = a.notification?.data?.url; if (u) location.hash = u.replace(/^\.\/?/, ''); });
+  App.addListener('backButton', ({ canGoBack }) => { if (canGoBack && (location.hash || '#home') !== '#home') history.back(); else App.exitApp(); });
+  App.addListener('resume', async () => { if (S.user) { await takeWidgetCompletions(); route(); nativeSchedule(); } });
+  try { if ((await PN.checkPermissions()).receive === 'granted') await PN.register(); } catch {}
+}
+async function nativeEnable() {
+  const p = await NP.LN.requestPermissions();
+  if (p.display !== 'granted') throw new Error('لازم تسمح بالإشعارات من إعدادات التلفون');
+  try { if ((await NP.PN.requestPermissions()).receive === 'granted') await NP.PN.register(); } catch {}
+  await nativeSchedule();
 }
 
 // ============ الرئيسية ============
@@ -207,7 +324,7 @@ function paintTimes() {
     let nx = PR.filter(([k]) => k !== 'sunrise').find(([k]) => +new Date(t[k]) > n);
     let at = nx ? +new Date(t[nx[0]]) : +new Date(S.times.tomorrowFajr); if (!nx) nx = ['fajr', 'الفجر'];
     const d = Math.max(0, at - n), h = Math.floor(d / 36e5), m = Math.floor(d % 36e5 / 6e4), s = Math.floor(d % 6e4 / 1e3);
-    $('#next').innerHTML = `<div class="lbl">الصلاة الجاية</div><div class="name">${nx[1]} · ${fmt(at)}</div><div class="count">${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}</div>`;
+    $('#next').innerHTML = `<div class="lbl">الصلاة الجاية</div><div class="name">${nx[1]} — <bdi>${fmt(at)}</bdi></div><div class="count">${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}</div>`;
   };
   tickNext(); S.timer = setInterval(tickNext, 1000);
 }
@@ -294,6 +411,7 @@ async function finish(kind) {
       }
       cacheMe();
     }
+    nativeSchedule();
     const msgs = ['الله يتقبّل منك 🤍', 'تحصّنت بإذن الله 🛡️', 'ما شاء الله عليك! كمّل هيك ✨', 'سبقت الشيطان اليوم 💪'];
     $('#list').innerHTML = `<div class="card celebrate" style="margin-top:16px"><div class="big">${kind === 'morning' ? '🌅' : '🌙'}</div><h3>${msgs[Math.floor(Math.random() * msgs.length)]}</h3>
       <p style="color:var(--muted)">سلسلتك هلّق: 🔥 <b>${S.stats.streak}</b> يوم${S.stats.today.morning && S.stats.today.evening ? ' — خلّصت الصباح والمسا اليوم!' : ''}</p>
@@ -318,8 +436,9 @@ async function renderFriends() {
     <div style="font-size:12px;color:var(--muted);text-align:center;margin-top:-4px">🟩 الصباح والمسا · 🟢 واحد منهن · ⬜ ولا شي — هالأسبوع (اثنين ← أحد)</div>
   </div>`;
   $('#share').onclick = async () => {
-    const link = `${location.origin}${location.pathname}?invite=${u.invite_code}`;
+    const link = `${SITE_URL}?invite=${u.invite_code}`;
     const text = `تعا نذكّر بعض بأذكار الصباح والمسا 🤍 نزّل تطبيق ذِكر وضيفني: ${u.invite_code}\n${link}`;
+    if (NATIVE) return NP.Share.share({ title: 'ذِكر', text }).catch(() => {});
     if (navigator.share) navigator.share({ title: 'ذِكر', text }).catch(() => {}); else { await navigator.clipboard?.writeText(text); toast('انسخ الرابط ✓'); }
   };
   $('#addf').onsubmit = async e => { e.preventDefault(); try { const r = await api('/friends', { method: 'POST', body: { code: e.target.code.value } }); toast(`انضاف ${r.friend.name} ✓`); e.target.reset(); loadBoard(); } catch (err) { toast(err.message); } };
@@ -373,7 +492,14 @@ async function renderSettings() {
       <div class="sw"><div><b>🕌 إشعار كل صلاة</b><div style="font-size:13px;color:var(--muted)">إشعار عند دخول الوقت</div></div><input type="checkbox" class="tg" id="sNP" ${u.notify_prayers ? 'checked' : ''}></div>
       <div class="sw"><div><b>📿 تذكير الأذكار</b><div style="font-size:13px;color:var(--muted)">بعد الفجر والعصر، ومرّة تانية إذا ما قريتها</div></div><input type="checkbox" class="tg" id="sNA" ${u.notify_adhkar ? 'checked' : ''}></div>
     </div>
-    <h2 class="sec">📬 آخر الإشعارات يلّي وصلت عهالتلفون</h2>
+    ${NATIVE ? `<h2 class="sec">⏰ منبّه الصلاة</h2>
+    <div class="card" id="alarmCard">
+      <div style="font-size:14px;color:var(--muted);margin-bottom:6px">بيضل يرنّ متل منبّه الساعة لحتى تكبس «غفوة ٥ دقايق» أو «إيقاف». اختار الصلوات:</div>
+      ${PRAYERS5.map(([k, n]) => `<div class="sw"><b>${n}</b><input type="checkbox" class="tg" data-alarm="${k}" ${alarmPrefs()[k] ? 'checked' : ''}></div>`).join('')}
+      <div id="alarmWarn"></div>
+      <button class="btn ghost block" id="alarmTest" style="margin-top:12px">جرّب المنبّه (بيرنّ بعد ١٠ ثواني)</button>
+    </div>` : ''}
+    <h2 class="sec">${NATIVE ? '📅 الإشعارات الجاية' : '📬 آخر الإشعارات يلّي وصلت عهالتلفون'}</h2>
     <div class="card" id="inbox"><div class="empty">عم نحمّل…</div></div>
     <button class="btn ghost block" id="sOut" style="margin-bottom:20px">تسجيل خروج</button>
   </div>`;
@@ -382,30 +508,79 @@ async function renderSettings() {
     try {
       const body = { name: $('#sName').value, city: $('#sCity').value, method: $('#sMethod').value, madhab: $('#sMadhab').value, tz: Intl.DateTimeFormat().resolvedOptions().timeZone };
       if ($('#sLat').value && $('#sLng').value) { body.lat = $('#sLat').value; body.lng = $('#sLng').value; }
-      S.user = (await api('/me', { method: 'PUT', body })).user; cacheMe(); toast('انحفظ ✓');
+      S.user = (await api('/me', { method: 'PUT', body })).user; cacheMe(); nativeSchedule(); toast('انحفظ ✓');
     } catch (e) { toast(e.message); }
   };
-  const tg = async (k, v) => { S.user = (await api('/me', { method: 'PUT', body: { [k]: v } })).user; cacheMe(); toast('انحفظ ✓'); };
+  const tg = async (k, v) => { S.user = (await api('/me', { method: 'PUT', body: { [k]: v } })).user; cacheMe(); nativeSchedule(); toast('انحفظ ✓'); };
   $('#sNP').onchange = e => tg('notify_prayers', e.target.checked);
   $('#sNA').onchange = e => tg('notify_adhkar', e.target.checked);
   $('#sPush').onclick = async () => {
-    try { if (!on) { await enablePush(); toast('تفعّلت ✓'); renderSettings(); } else { const r = await api('/push/test', { method: 'POST' }); toast(r.sent ? 'انبعت إشعار تجربة ✓' : 'ما وصل — جرّب فعّلها من جديد'); } }
+    try {
+      if (!on) { await enablePush(); toast('تفعّلت ✓'); renderSettings(); }
+      else if (NATIVE) {
+        await NP.LN.schedule({ notifications: [{ id: 999, title: '✅ الإشعارات شغّالة', body: 'رح نذكّرك بالصلاة والأذكار إن شاء الله 🤍', channelId: 'prayers', smallIcon: 'ic_stat_icon', schedule: { at: new Date(Date.now() + 3000) } }] });
+        toast('رح يوصلك إشعار بعد ٣ ثواني ✓'); api('/push/test', { method: 'POST' }).catch(() => {});
+        setTimeout(renderInbox, 4000);
+      } else { const r = await api('/push/test', { method: 'POST' }); toast(r.sent ? 'انبعت إشعار تجربة ✓' : 'ما وصل — جرّب فعّلها من جديد'); }
+    }
     catch (e) { toast(e.message); }
   };
   $('#sOut').onclick = logout;
+  if (NATIVE) {
+    app.querySelectorAll('[data-alarm]').forEach(el => el.onchange = async () => {
+      const ap = alarmPrefs(); ap[el.dataset.alarm] = el.checked; localStorage.setItem('alarms', JSON.stringify(ap));
+      await nativeSchedule(); toast(el.checked ? 'تفعّل المنبّه ⏰' : 'انطفى المنبّه'); renderAlarmWarn(); renderInbox();
+    });
+    $('#alarmTest').onclick = async () => {
+      if (!(await pushOn())) { try { await nativeEnable(); } catch (e) { return toast(e.message); } }
+      await NP.Alarm.test({ seconds: 10 }); toast('رح يرنّ بعد ١٠ ثواني ⏰ (فيك تسكّر الشاشة)');
+    };
+    renderAlarmWarn();
+  }
   renderInbox();
   // إذا وصل إشعار وإنت فاتح الصفحة، منحدّث اللائحة
   navigator.serviceWorker?.addEventListener('message', ev => { if (ev.data === 'inbox' && $('#inbox')) renderInbox(); });
 }
 
+// تنبيهات إذا التلفون مانع المنبّه
+async function renderAlarmWarn() {
+  const box = $('#alarmWarn'); if (!box) return;
+  let st; try { st = await NP.Alarm.status(); } catch { return; }
+  let h = '';
+  if (!st.notifications) h += `<div class="banner" style="margin:12px 0 0"><b>🔕 الإشعارات مسكّرة</b>اسمح بالإشعارات للتطبيق، وإلّا المنبّه ما بيطلع.<div style="margin-top:8px"><button class="btn sm" id="aw1">اسمح</button></div></div>`;
+  if (!st.exact) h += `<div class="banner" style="margin:12px 0 0"><b>⏱️ المنبّه ممكن يتأخّر</b>اسمح للتطبيق بـ «المنبّهات والتذكيرات» ليرنّ بالدقيقة.<div style="margin-top:8px"><button class="btn sm" id="aw2">فتح الإعدادات</button></div></div>`;
+  if (!st.fullScreen) h += `<div class="banner" style="margin:12px 0 0"><b>📱 شاشة المنبّه</b>ليطلع المنبّه عالشاشة كلّها وهي مقفولة، اسمح بـ «إشعارات الشاشة الكاملة».<div style="margin-top:8px"><button class="btn sm" id="aw3">فتح الإعدادات</button></div></div>`;
+  box.innerHTML = h;
+  if ($('#aw1')) $('#aw1').onclick = async () => { try { await nativeEnable(); renderAlarmWarn(); } catch (e) { toast(e.message); } };
+  if ($('#aw2')) $('#aw2').onclick = () => NP.Alarm.openExactAlarmSettings();
+  if ($('#aw3')) $('#aw3').onclick = () => NP.Alarm.openFullScreenSettings();
+}
+
 // ============ سجلّ الإشعارات (محفوظ عالتلفون نفسو) ============
 async function renderInbox() {
+  if (NATIVE) return renderUpcoming();
   let list = [];
   try { const r = await (await caches.open('thikr-inbox')).match('inbox'); if (r) list = await r.json(); } catch {}
   const box = $('#inbox'); if (!box) return;
   if (!list.length) { box.innerHTML = `<div class="empty">لسّا ما وصل ولا إشعار عهالتلفون.<br>اكبس «تجربة» فوق، وإذا وصل بيطلع هون ✓</div>`; return; }
   const when = t => new Date(t).toLocaleString('ar-LB', { weekday: 'short', hour: 'numeric', minute: '2-digit' });
   box.innerHTML = list.slice(0, 15).map(n => `<div class="p" style="align-items:flex-start"><div style="font-size:20px">✅</div><div class="info"><div class="nm" style="font-size:14px">${esc(n.title)}</div><div class="meta" style="margin-top:2px">${esc(n.body)}</div><div style="font-size:11px;color:var(--muted);margin-top:3px">${when(n.at)}</div></div></div>`).join('');
+}
+
+// بالتطبيق: منورجي الإشعارات والمنبّهات المبرمجة (للتأكّد إنّها جايي)
+async function renderUpcoming() {
+  const box = $('#inbox'); if (!box) return;
+  let notes = [];
+  try { notes = (await NP.LN.getPending()).notifications || []; } catch {}
+  const alarms = buildNativeSchedule().alarms;
+  const items = [
+    ...notes.map(n => ({ title: n.title, body: n.body, at: +new Date(n.schedule?.at), alarm: false })),
+    ...alarms.map(a => ({ title: a.title, body: 'منبّه ⏰', at: a.at, alarm: true })),
+  ].filter(x => x.at > Date.now()).sort((a, b) => a.at - b.at);
+  if (!items.length) { box.innerHTML = `<div class="empty">ما في إشعارات مبرمجة.<br>تأكّد إنك حدّدت موقعك وفعّلت الإشعارات.</div>`; return; }
+  const when = t => new Date(t).toLocaleString('ar-LB', { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+  box.innerHTML = `<div style="font-size:13px;color:var(--muted);margin-bottom:6px">مبرمج ${items.length} — بيتجدّدوا كل ما تفتح التطبيق</div>` +
+    items.slice(0, 12).map(n => `<div class="p" style="align-items:flex-start"><div style="font-size:20px">${n.alarm ? '⏰' : '🔔'}</div><div class="info"><div class="nm" style="font-size:14px">${esc(n.title)}</div><div style="font-size:12px;color:var(--muted);margin-top:3px">${when(n.at)}</div></div></div>`).join('');
 }
 
 // ============ التنقّل ============
@@ -429,11 +604,16 @@ function renderNeedNet(title) {
   <div class="wrap pull"><div class="card empty">📶 هالصفحة بدها نت<br>بس الأذكار ومواقيت الصلاة شغّالين بلا نت.<br><br><a class="btn" href="#read-morning">افتح الأذكار</a></div></div>`;
 }
 addEventListener('hashchange', route);
+// وقت الكتابة منخبّي الشريط تحت (الكيبورد كان يطلّعو لفوق)
+const isField = el => el && el.matches && el.matches('input:not([type=checkbox]),textarea,select');
+document.addEventListener('focusin', e => { if (isField(e.target)) document.body.classList.add('kb'); });
+document.addEventListener('focusout', () => setTimeout(() => { if (!isField(document.activeElement)) document.body.classList.remove('kb'); }, 120));
 addEventListener('beforeinstallprompt', e => { e.preventDefault(); S.deferredInstall = e; if ((location.hash || '#home') === '#home' && $('#banners')) renderBanners(); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden && S.user && (location.hash || '#home') === '#home') route(); });
 
 async function boot() {
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+  if (!NATIVE && 'serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+  await nativeInit();
   if (!CFG.SUPABASE_URL || CFG.SUPABASE_URL.includes('XXXX')) { app.innerHTML = `<div class="auth"><div class="wrap"><div class="card empty">⚙️ لازم تعبّي <b>config.js</b> بمعلومات Supabase (شوف دليل التنصيب)</div></div></div>`; return; }
   const { data: { session } } = await sb.auth.getSession();
   if (!session) return renderAuth(new URLSearchParams(location.search).get('invite') ? 'register' : 'login');
@@ -444,9 +624,11 @@ async function boot() {
       const c = JSON.parse(localStorage.getItem('cache:me') || 'null');
       if (!e.offline || !c) throw e;
       S.user = c.user; S.stats = c.stats;
-      $('#nav').classList.remove('hidden'); return route();
+      $('#nav').classList.remove('hidden'); nativeSchedule(); return route();
     }
+    await takeWidgetCompletions();
     flushQueue();
+    nativeSchedule();
     const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
     if (tz && tz !== S.user.tz) S.user = (await api('/me', { method: 'PUT', body: { tz } })).user;
     const inv = new URLSearchParams(location.search).get('invite') || localStorage.getItem('invite');

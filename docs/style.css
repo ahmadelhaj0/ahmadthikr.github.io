@@ -4,7 +4,7 @@
   --r:20px; --shadow:0 6px 24px rgba(15,61,46,.08);
 }
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-html,body{margin:0;background:var(--bg);color:var(--ink);font-family:Tajawal,system-ui,sans-serif;font-size:16px}
+html,body{margin:0;background:var(--bg);color:var(--ink);font-family:Tajawal,system-ui,sans-serif;font-size:16px;overscroll-behavior:none;-webkit-text-size-adjust:100%}
 body{padding-bottom:calc(84px + env(safe-area-inset-bottom))}
 button,input,select{font:inherit}
 .hidden{display:none!important}
@@ -24,11 +24,11 @@ button,input,select{font:inherit}
 
 .pull{margin-top:-44px;position:relative;z-index:2}
 .card{background:var(--card);border-radius:var(--r);box-shadow:var(--shadow);border:1px solid var(--line);padding:16px;margin-bottom:14px}
-.times{display:grid;grid-template-columns:repeat(6,1fr);gap:4px;text-align:center}
-.times div{padding:8px 2px;border-radius:12px}
-.times .n{font-size:12px;color:var(--muted)}
-.times .t{font-weight:700;font-size:13px;margin-top:2px;white-space:nowrap}
-.times .cur{background:var(--gold2)}
+.times{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;text-align:center}
+.times>div{padding:10px 4px;border-radius:14px;background:#faf6ea}
+.times .n{font-size:15px;color:var(--muted);font-weight:500}
+.times .t{font-weight:800;font-size:22px;margin-top:4px;white-space:nowrap}
+.times>.cur{background:var(--gold2)}
 .times .cur .n{color:var(--green)}
 
 .adh{display:grid;grid-template-columns:1fr 1fr;gap:12px}
@@ -122,10 +122,14 @@ h2.sec{font-size:17px;margin:22px 4px 10px;color:var(--green)}
 .err{color:var(--warn);font-size:14px;min-height:20px;margin:6px 0}
 
 /* الشريط السفلي */
-.nav{position:fixed;bottom:0;left:0;right:0;background:rgba(255,253,247,.96);backdrop-filter:blur(10px);border-top:1px solid var(--line);display:flex;justify-content:space-around;padding:8px 4px calc(8px + env(safe-area-inset-bottom));z-index:20}
+.nav{position:fixed;bottom:0;left:0;right:0;transform:translateZ(0);-webkit-user-select:none;user-select:none;touch-action:manipulation;-webkit-tap-highlight-color:transparent;background:rgba(255,253,247,.96);backdrop-filter:blur(10px);border-top:1px solid var(--line);display:flex;justify-content:space-around;padding:8px 4px calc(8px + env(safe-area-inset-bottom));z-index:20}
 .nav a{flex:1;text-align:center;text-decoration:none;color:var(--muted);font-size:12px;font-weight:700;display:flex;flex-direction:column;align-items:center;gap:2px}
 .nav a span{font-size:22px;filter:grayscale(1);opacity:.6}
 .nav a.on{color:var(--green)}
 .nav a.on span{filter:none;opacity:1}
 .toast{position:fixed;bottom:calc(96px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%) translateY(20px);background:var(--ink);color:#fff;padding:10px 18px;border-radius:14px;opacity:0;transition:.25s;z-index:50;font-size:14px;max-width:90vw;text-align:center;pointer-events:none}
 .toast.on{opacity:1;transform:translateX(-50%) translateY(0)}
+
+/* الشريط تحت بيضل ثابت؛ وبيختفي بس وقت الكتابة لحتى ما يطلع فوق الكيبورد */
+body.kb .nav{display:none}
+body.kb{padding-bottom:0}
