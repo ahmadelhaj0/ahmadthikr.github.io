@@ -1,9 +1,9 @@
 // Service Worker — تشغيل بدون نت + استقبال الإشعارات
-const CACHE = 'thikr-v3';
+const CACHE = 'thikr-v4';
 const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'adhkar.js', 'config.js', 'vendor/adhan.js', 'vendor/supabase.js', 'icons/badge-96.png', 'manifest.json', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL))); self.skipWaiting(); });
-self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k))))); self.clients.claim(); });
+self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE && k !== 'thikr-inbox').map(k => caches.delete(k))))); self.clients.claim(); });
 
 self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
@@ -19,12 +19,26 @@ self.addEventListener('fetch', e => {
     .catch(() => caches.match(e.request).then(r => r || caches.match('index.html'))));
 });
 
+// منسجّل كل إشعار بيوصل، لتتأكّد من الإعدادات إنّو عم يوصل
+async function logInbox(d) {
+  try {
+    const c = await caches.open('thikr-inbox');
+    const old = await c.match('inbox'); const list = old ? await old.json() : [];
+    list.unshift({ title: d.title || 'ذِكر', body: d.body || '', at: Date.now() });
+    await c.put('inbox', new Response(JSON.stringify(list.slice(0, 30)), { headers: { 'Content-Type': 'application/json' } }));
+    (await clients.matchAll({ type: 'window' })).forEach(w => w.postMessage('inbox'));
+  } catch {}
+}
+
 self.addEventListener('push', e => {
   let d = {}; try { d = e.data.json(); } catch { d = { title: 'ذِكر', body: e.data?.text() }; }
-  e.waitUntil(self.registration.showNotification(d.title || 'ذِكر', {
-    body: d.body || '', icon: 'icons/icon-192.png', badge: 'icons/badge-96.png', tag: d.tag, renotify: !!d.tag,
-    data: { url: new URL(d.url || './', self.registration.scope).href }, dir: 'rtl', lang: 'ar', vibrate: [80, 40, 80],
-  }));
+  e.waitUntil(Promise.all([
+    self.registration.showNotification(d.title || 'ذِكر', {
+      body: d.body || '', icon: 'icons/icon-192.png', badge: 'icons/badge-96.png', tag: d.tag, renotify: !!d.tag,
+      data: { url: new URL(d.url || './', self.registration.scope).href }, dir: 'rtl', lang: 'ar', vibrate: [80, 40, 80],
+    }),
+    logInbox(d),
+  ]));
 });
 
 self.addEventListener('notificationclick', e => {
