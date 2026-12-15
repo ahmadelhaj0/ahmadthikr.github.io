@@ -1,0 +1,9 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">ذِكر</string>
+    <string name="title_activity_main">ذِكر</string>
+    <string name="package_name">io.github.ahmadelhaj0.thikr</string>
+    <string name="custom_url_scheme">io.github.ahmadelhaj0.thikr</string>
+    <string name="widget_prayers_desc">مواقيت الصلاة لليوم والصلاة الجاية</string>
+    <string name="widget_adhkar_desc">أذكار الصباح والمساء — اكبس «قرأت» وكمّل</string>
+</resources>
