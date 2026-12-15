@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover, interactive-widget=resizes-visual">
+<title>ذِكر — أذكار ومواقيت</title>
+<meta name="theme-color" content="#0f3d2e">
+<meta name="description" content="أذكار الصباح والمساء ومواقيت الصلاة مع تذكير الأصحاب">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="ذِكر">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Amiri:wght@400;700&family=Tajawal:wght@400;500;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app"><div id="boot" style="min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;background:#0f3d2e;color:#f3e6c2;font-family:sans-serif"><div style="font-size:52px">☪</div><div style="margin-top:8px;font-size:20px">ذِكر</div><div style="margin-top:6px;font-size:13px;opacity:.7">عم يحمّل…</div></div></div>
+<script>
+// إذا وقع غلط قبل ما يبيّن التطبيق: منكتبو عالشاشة بدل ما تضل بيضا
+window.__showErr = function (msg) {
+  if (window.__booted) { console.error(msg); return; }
+  var a = document.getElementById('app'); if (!a) return;
+  a.innerHTML = '<div style="padding:40px 18px;font-family:sans-serif;direction:rtl;background:#f6f3ea;min-height:100vh"><h3>صار في مشكلة 😕</h3><p>صوّر هالشاشة وابعتها:</p><pre style="white-space:pre-wrap;direction:ltr;text-align:left;background:#fff;padding:10px;border-radius:8px;font-size:12px">' + String(msg).replace(/</g, '&lt;') + '</pre><button onclick="location.reload()" style="padding:10px 18px;border:0;border-radius:10px;background:#0f3d2e;color:#fff">جرّب مرّة تانية</button></div>';
+};
+window.addEventListener('error', function (e) { __showErr((e.message || 'error') + '\n' + (e.filename || '') + ':' + (e.lineno || '')); });
+window.addEventListener('unhandledrejection', function (e) { var r = e.reason; __showErr('Promise: ' + (r && (r.stack || r.message) || r)); });
+setTimeout(function () { if (!window.__booted) __showErr('التطبيق ما خلص تحميل بعد ٢٠ ثانية (timeout)'); }, 20000);
+</script>
+<nav id="nav" class="nav hidden">
+  <a href="#home" data-tab="home"><span>🏠</span>الرئيسية</a>
+  <a href="#read-morning" data-tab="read"><span>📿</span>الأذكار</a>
+  <a href="#friends" data-tab="friends"><span>🤝</span>الأصحاب</a>
+  <a href="#settings" data-tab="settings"><span>⚙️</span>الإعدادات</a>
+</nav>
+<div id="toast" class="toast"></div>
+<script src="config.js"></script>
+<script src="vendor/supabase.js"></script>
+<script src="vendor/adhan.js"></script>
+<script src="adhkar.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
