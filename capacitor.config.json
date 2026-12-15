@@ -3,7 +3,8 @@
   "appName": "ذِكر",
   "webDir": "docs",
   "android": {
-    "backgroundColor": "#0f3d2e"
+    "backgroundColor": "#0f3d2e",
+    "webContentsDebuggingEnabled": true
   },
   "plugins": {
     "LocalNotifications": {
