@@ -187,7 +187,7 @@ async function renderHome() {
       <a class="m" href="#read-morning"><div class="ic">🌅</div><div><div class="h">أذكار الصباح</div><div class="s ${st.today.morning ? 'done' : 'pend'}">${st.today.morning ? '✓ قريتها اليوم' : 'لسّا ما قريتها'}</div></div></a>
       <a class="e" href="#read-evening"><div class="ic">🌙</div><div><div class="h">أذكار المساء</div><div class="s ${st.today.evening ? 'done' : 'pend'}">${st.today.evening ? '✓ قريتها اليوم' : 'لسّا ما قريتها'}</div></div></a>
     </div>
-    <h2 class="sec">آخر ٧ أيام</h2>
+    <h2 class="sec">هالأسبوع</h2>
     <div class="card">${weekHtml(st.week, true)}<div style="display:flex;justify-content:space-between;margin-top:12px;font-size:14px;color:var(--muted)"><span>أطول سلسلة: <b style="color:var(--ink)">${st.best}</b> يوم</span><span>التزام ٣٠ يوم: <b style="color:var(--ink)">${st.pct30}%</b></span></div></div>
   </div>`;
   await renderBanners();
@@ -220,14 +220,27 @@ async function renderBanners() {
   if ($('#pushBtn')) $('#pushBtn').onclick = async () => { try { await enablePush(); toast('تفعّلت الإشعارات ✓'); renderBanners(); } catch (e) { toast(e.message); } };
   if ($('#instBtn')) $('#instBtn').onclick = async () => { S.deferredInstall.prompt(); await S.deferredInstall.userChoice; S.deferredInstall = null; renderBanners(); };
 }
+// الأسبوع من الاثنين للأحد (من اليمين للشمال). الأيام الجاية بتبيّن باهتة.
+function weekMonSun(week) {
+  const byDay = Object.fromEntries(week.map(d => [d.day, d]));
+  const today = week[week.length - 1].day;
+  const t = new Date(today + 'T12:00:00Z');
+  const sinceMon = (t.getUTCDay() + 6) % 7;
+  return Array.from({ length: 7 }, (_, i) => {
+    const d = new Date(t); d.setUTCDate(t.getUTCDate() - sinceMon + i);
+    const key = d.toISOString().slice(0, 10);
+    return { day: key, morning: !!byDay[key]?.morning, evening: !!byDay[key]?.evening, today: key === today, future: key > today };
+  });
+}
 function weekHtml(week, labels) {
   const days = ['أحد', 'اثنين', 'ثلاثاء', 'أربعاء', 'خميس', 'جمعة', 'سبت'];
-  if (!labels) return `<div class="week">${week.map(d => `<i class="${d.morning && d.evening ? 'f' : d.morning || d.evening ? 'h' : ''}" title="${d.day}"></i>`).join('')}</div>`;
-  // الترتيب من اليمين للشمال: الأقدم عاليمين، واليوم عالشمال
-  return `<div style="display:grid;grid-template-columns:repeat(7,1fr);gap:6px;text-align:center">${week.map((d, i) => {
-    const isToday = i === week.length - 1;
-    const wd = isToday ? 'اليوم' : days[new Date(d.day + 'T12:00:00Z').getUTCDay()];
-    return `<div style="${isToday ? 'background:var(--gold2);border-radius:10px;padding:2px 0' : ''}"><div style="font-size:11px;color:${isToday ? 'var(--green)' : 'var(--muted)'};font-weight:${isToday ? 800 : 400}">${wd}</div><div style="font-size:17px;margin-top:4px">${d.morning ? '☀️' : '<span style="opacity:.2">☀️</span>'}</div><div style="font-size:17px">${d.evening ? '🌙' : '<span style="opacity:.2">🌙</span>'}</div></div>`;
+  const w = weekMonSun(week);
+  if (!labels) return `<div class="week">${w.map(d => `<i class="${d.morning && d.evening ? 'f' : d.morning || d.evening ? 'h' : ''}${d.today ? ' t' : ''}${d.future ? ' fu' : ''}" title="${d.day}"></i>`).join('')}</div>`;
+  return `<div style="display:grid;grid-template-columns:repeat(7,1fr);gap:6px;text-align:center">${w.map(d => {
+    const wd = days[new Date(d.day + 'T12:00:00Z').getUTCDay()];
+    const box = d.today ? 'background:var(--gold2);border-radius:10px;padding:2px 0' : d.future ? 'opacity:.35' : '';
+    const ic = (on, e) => on ? e : `<span style="opacity:.2">${e}</span>`;
+    return `<div style="${box}"><div style="font-size:11px;color:${d.today ? 'var(--green)' : 'var(--muted)'};font-weight:${d.today ? 800 : 400}">${d.today ? 'اليوم' : wd}</div><div style="font-size:17px;margin-top:4px">${ic(d.morning, '☀️')}</div><div style="font-size:17px">${ic(d.evening, '🌙')}</div></div>`;
   }).join('')}</div>`;
 }
 
@@ -302,7 +315,7 @@ async function renderFriends() {
     </div>
     <h2 class="sec">🏆 مين ملتزم؟</h2>
     <div class="card" id="board"><div class="empty">عم نحمّل…</div></div>
-    <div style="font-size:12px;color:var(--muted);text-align:center;margin-top:-4px">🟩 الصباح والمسا · 🟢 واحد منهن · ⬜ ولا شي — آخر ٧ أيام</div>
+    <div style="font-size:12px;color:var(--muted);text-align:center;margin-top:-4px">🟩 الصباح والمسا · 🟢 واحد منهن · ⬜ ولا شي — هالأسبوع (اثنين ← أحد)</div>
   </div>`;
   $('#share').onclick = async () => {
     const link = `${location.origin}${location.pathname}?invite=${u.invite_code}`;
