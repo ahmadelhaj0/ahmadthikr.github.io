@@ -223,9 +223,11 @@ async function renderBanners() {
 function weekHtml(week, labels) {
   const days = ['أحد', 'اثنين', 'ثلاثاء', 'أربعاء', 'خميس', 'جمعة', 'سبت'];
   if (!labels) return `<div class="week">${week.map(d => `<i class="${d.morning && d.evening ? 'f' : d.morning || d.evening ? 'h' : ''}" title="${d.day}"></i>`).join('')}</div>`;
-  return `<div style="display:grid;grid-template-columns:repeat(7,1fr);gap:6px;text-align:center;direction:ltr">${week.map(d => {
-    const wd = days[new Date(d.day + 'T12:00:00Z').getUTCDay()];
-    return `<div><div style="font-size:11px;color:var(--muted)">${wd}</div><div style="font-size:17px;margin-top:4px">${d.morning ? '☀️' : '<span style="opacity:.2">☀️</span>'}</div><div style="font-size:17px">${d.evening ? '🌙' : '<span style="opacity:.2">🌙</span>'}</div></div>`;
+  // الترتيب من اليمين للشمال: الأقدم عاليمين، واليوم عالشمال
+  return `<div style="display:grid;grid-template-columns:repeat(7,1fr);gap:6px;text-align:center">${week.map((d, i) => {
+    const isToday = i === week.length - 1;
+    const wd = isToday ? 'اليوم' : days[new Date(d.day + 'T12:00:00Z').getUTCDay()];
+    return `<div style="${isToday ? 'background:var(--gold2);border-radius:10px;padding:2px 0' : ''}"><div style="font-size:11px;color:${isToday ? 'var(--green)' : 'var(--muted)'};font-weight:${isToday ? 800 : 400}">${wd}</div><div style="font-size:17px;margin-top:4px">${d.morning ? '☀️' : '<span style="opacity:.2">☀️</span>'}</div><div style="font-size:17px">${d.evening ? '🌙' : '<span style="opacity:.2">🌙</span>'}</div></div>`;
   }).join('')}</div>`;
 }
 
@@ -355,9 +357,11 @@ async function renderSettings() {
     </div>
     <div class="card">
       <div class="sw"><div><b>🔔 الإشعارات عهالجهاز</b><div style="font-size:13px;color:var(--muted)">${on ? 'مفعّلة ✓' : 'مش مفعّلة'}</div></div><button class="btn sm ${on ? 'ghost' : ''}" id="sPush">${on ? 'تجربة' : 'فعّل'}</button></div>
-      <div class="sw"><div><b>🕌 أذان كل صلاة</b><div style="font-size:13px;color:var(--muted)">إشعار عند دخول الوقت</div></div><input type="checkbox" class="tg" id="sNP" ${u.notify_prayers ? 'checked' : ''}></div>
+      <div class="sw"><div><b>🕌 إشعار كل صلاة</b><div style="font-size:13px;color:var(--muted)">إشعار عند دخول الوقت</div></div><input type="checkbox" class="tg" id="sNP" ${u.notify_prayers ? 'checked' : ''}></div>
       <div class="sw"><div><b>📿 تذكير الأذكار</b><div style="font-size:13px;color:var(--muted)">بعد الفجر والعصر، ومرّة تانية إذا ما قريتها</div></div><input type="checkbox" class="tg" id="sNA" ${u.notify_adhkar ? 'checked' : ''}></div>
     </div>
+    <h2 class="sec">📬 آخر الإشعارات يلّي وصلت عهالتلفون</h2>
+    <div class="card" id="inbox"><div class="empty">عم نحمّل…</div></div>
     <button class="btn ghost block" id="sOut" style="margin-bottom:20px">تسجيل خروج</button>
   </div>`;
   $('#sLoc').onclick = async () => { try { await detectLocation(); toast('تم ✓'); renderSettings(); } catch (e) { toast(e.message); } };
@@ -376,6 +380,19 @@ async function renderSettings() {
     catch (e) { toast(e.message); }
   };
   $('#sOut').onclick = logout;
+  renderInbox();
+  // إذا وصل إشعار وإنت فاتح الصفحة، منحدّث اللائحة
+  navigator.serviceWorker?.addEventListener('message', ev => { if (ev.data === 'inbox' && $('#inbox')) renderInbox(); });
+}
+
+// ============ سجلّ الإشعارات (محفوظ عالتلفون نفسو) ============
+async function renderInbox() {
+  let list = [];
+  try { const r = await (await caches.open('thikr-inbox')).match('inbox'); if (r) list = await r.json(); } catch {}
+  const box = $('#inbox'); if (!box) return;
+  if (!list.length) { box.innerHTML = `<div class="empty">لسّا ما وصل ولا إشعار عهالتلفون.<br>اكبس «تجربة» فوق، وإذا وصل بيطلع هون ✓</div>`; return; }
+  const when = t => new Date(t).toLocaleString('ar-LB', { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+  box.innerHTML = list.slice(0, 15).map(n => `<div class="p" style="align-items:flex-start"><div style="font-size:20px">✅</div><div class="info"><div class="nm" style="font-size:14px">${esc(n.title)}</div><div class="meta" style="margin-top:2px">${esc(n.body)}</div><div style="font-size:11px;color:var(--muted);margin-top:3px">${when(n.at)}</div></div></div>`).join('');
 }
 
 // ============ التنقّل ============
