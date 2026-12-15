@@ -94,7 +94,8 @@ h2.sec{font-size:17px;margin:22px 4px 10px;color:var(--green)}
 .pill.y{background:#dff3e8;color:var(--ok)}
 .pill.n{background:#fbe6dc;color:var(--warn)}
 .week{display:flex;gap:3px;margin-top:6px;justify-content:flex-start}
-.week i:last-child{outline:2px solid var(--gold);outline-offset:1px}
+.week i.t{outline:2px solid var(--gold);outline-offset:1px}
+.week i.fu{opacity:.35}
 .week i{width:14px;height:14px;border-radius:4px;background:#ece7d8}
 .week i.h{background:#c7e3d1}
 .week i.f{background:var(--ok)}
