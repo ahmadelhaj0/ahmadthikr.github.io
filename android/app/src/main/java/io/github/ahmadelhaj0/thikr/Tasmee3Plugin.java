@@ -17,6 +17,7 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 import com.getcapacitor.annotation.Permission;
 import com.getcapacitor.annotation.PermissionCallback;
 import java.util.ArrayList;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * التسميع: سماع متواصل بلا وقفات.
@@ -30,9 +31,13 @@ public class Tasmee3Plugin extends Plugin {
     private SpeechRecognizer sr;
     private boolean active = false;
     private int errorsInRow = 0;
+    private WhisperEngine whisper;
+    private boolean useWhisper = false;
+    private AtomicBoolean dlCancel;
 
     @PluginMethod
     public void start(PluginCall call) {
+        useWhisper = "whisper".equals(call.getString("engine", "google"));
         if (getPermissionState("mic") != PermissionState.GRANTED) {
             requestPermissionForAlias("mic", call, "micResult");
             return;
@@ -47,6 +52,18 @@ public class Tasmee3Plugin extends Plugin {
     }
 
     private void begin(PluginCall call) {
+        if (useWhisper) {
+            if (whisper == null) whisper = new WhisperEngine(getContext(), new WhisperEngine.Listener() {
+                @Override public void onPartial(String t) { JSObject o = new JSObject(); o.put("text", t); notifyListeners("partial", o); }
+                @Override public void onFinal(String t) { JSObject o = new JSObject(); o.put("text", t); notifyListeners("final", o); }
+                @Override public void onState(String st) { notifyState(st); }
+                @Override public void onError(String m) { JSObject o = new JSObject(); o.put("message", m); notifyListeners("error", o); }
+            });
+            active = true;
+            whisper.start();
+            call.resolve();
+            return;
+        }
         if (!SpeechRecognizer.isRecognitionAvailable(getContext())) {
             call.reject("التعرّف عالصوت مش متوفّر عهالتلفون (بدّو تطبيق Google)", "UNAVAILABLE");
             return;
@@ -60,6 +77,7 @@ public class Tasmee3Plugin extends Plugin {
     @PluginMethod
     public void stop(PluginCall call) {
         active = false;
+        if (whisper != null) whisper.stop();
         main.post(this::destroy);
         call.resolve();
     }
@@ -68,6 +86,7 @@ public class Tasmee3Plugin extends Plugin {
     protected void handleOnPause() {
         if (active) {
             active = false;
+            if (whisper != null) whisper.stop();
             main.post(this::destroy);
             notifyState("stopped");
         }
@@ -76,6 +95,7 @@ public class Tasmee3Plugin extends Plugin {
     @Override
     protected void handleOnDestroy() {
         active = false;
+        if (whisper != null) { whisper.release(); whisper = null; }
         destroy();
     }
 
@@ -126,6 +146,49 @@ public class Tasmee3Plugin extends Plugin {
         if (b == null) return "";
         ArrayList<String> m = b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
         return (m == null || m.isEmpty() || m.get(0) == null) ? "" : m.get(0);
+    }
+
+    // ---------- التسميع الدقيق: ملف النموذج ----------
+    @PluginMethod
+    public void modelStatus(PluginCall call) {
+        JSObject o = new JSObject();
+        o.put("supported", WhisperEngine.supported());
+        o.put("ready", WhisperEngine.modelReady(getContext()));
+        o.put("size", WhisperEngine.modelFile(getContext()).length());
+        call.resolve(o);
+    }
+
+    @PluginMethod
+    public void downloadModel(PluginCall call) {
+        String url = call.getString("url");
+        if (url == null) { call.reject("no url"); return; }
+        if (!WhisperEngine.supported()) { call.reject("التسميع الدقيق مش مدعوم عهالتلفون"); return; }
+        dlCancel = new AtomicBoolean(false);
+        final AtomicBoolean cancel = dlCancel;
+        new Thread(() -> {
+            String err = WhisperEngine.download(getContext(), url, (done, total) -> {
+                JSObject o = new JSObject();
+                o.put("done", done);
+                o.put("total", total);
+                notifyListeners("download", o);
+            }, cancel);
+            if (err == null) call.resolve(); else call.reject(err);
+        }, "thikr-dl").start();
+    }
+
+    @PluginMethod
+    public void cancelDownload(PluginCall call) {
+        if (dlCancel != null) dlCancel.set(true);
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void deleteModel(PluginCall call) {
+        if (whisper != null) { whisper.release(); whisper = null; }
+        boolean ok = WhisperEngine.modelFile(getContext()).delete();
+        JSObject o = new JSObject();
+        o.put("deleted", ok);
+        call.resolve(o);
     }
 
     private final RecognitionListener listener = new RecognitionListener() {
