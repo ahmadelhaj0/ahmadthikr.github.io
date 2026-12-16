@@ -45,9 +45,21 @@ jobs:
       - name: Convert + quantize
         run: |
           mkdir -p out
+          # مهمّ: المحوّل بياخد max_length (1024 بنموذج ترتيل) بدل max_target_positions (448)
+          # وهيدا بيخلّي النموذج ما يفتح. منصحّحها قبل التحويل.
+          python - <<'PY'
+          import json
+          c = json.load(open('hf/config.json'))
+          print('max_length', c.get('max_length'), 'max_target_positions', c.get('max_target_positions'))
+          c['max_length'] = c['max_target_positions']
+          json.dump(c, open('hf/config.json', 'w'), indent=2)
+          PY
           python wcpp/models/convert-h5-to-ggml.py hf openai-whisper out
           ./wbuild/bin/whisper-quantize out/ggml-model.bin out/quran-whisper-base-q8_0.bin q8_0
           ls -la out
+          # لازم يفتح، وإلّا منوقّف هون
+          python -c "import numpy as np,wave;w=wave.open('sil.wav','wb');w.setnchannels(1);w.setsampwidth(2);w.setframerate(16000);w.writeframes(np.zeros(32000,dtype=np.int16).tobytes());w.close()"
+          ./wbuild/bin/whisper-cli -m out/quran-whisper-base-q8_0.bin -l ar -nt -np -nf -f sil.wav
 
       - name: Test on real recitations
         run: |
@@ -76,6 +88,9 @@ jobs:
           done
           node tools/model-eval.cjs results.tsv > eval.md
           cat eval.md
+          # إذا الدقّة واطية كتير، في شي غلط: منوقّف وما منشر
+          node -e "const t=require('fs').readFileSync('eval.md','utf8');const m=[...t.matchAll(/\| (\d+(?:\.\d+)?)% \|/g)].map(x=>+x[1]);console.log('accuracy',m);if(!m.length||Math.max(...m)<50){console.error('accuracy too low');process.exit(1)}"
+
           head -20 results.tsv
 
       - name: Release notes
@@ -100,6 +115,7 @@ jobs:
           body_path: notes.md
           prerelease: true
           make_latest: false
+          overwrite_files: true
           files: |
             out/quran-whisper-base-q8_0.bin
             out/LICENSE-model.txt
