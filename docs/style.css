@@ -236,3 +236,14 @@ body.kb{padding-bottom:0}
 @keyframes pulse{0%{box-shadow:0 0 0 0 rgba(192,57,43,.5)}100%{box-shadow:0 0 0 22px rgba(192,57,43,0)}}
 [data-theme=dark] .qn{color:#7fd1a8}
 [data-theme=dark] .basmala{color:#7fd1a8}
+
+.fix{background:var(--card);border:2px solid rgba(192,57,43,.35);border-radius:18px;padding:14px;margin-top:12px;box-shadow:var(--shadow)}
+.fix-h{font-weight:800;margin-bottom:8px}
+.fix-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:6px 0;border-bottom:1px dashed var(--line)}
+.fix-row:last-of-type{border-bottom:0}
+.fix-row span{font-size:13px;color:var(--muted)}
+.fix-ok{font-family:'Amiri Quran',Amiri,serif;font-size:22px;color:var(--ok)}
+.fix-bad{font-size:17px;color:#c0392b;text-decoration:line-through}
+.fix-ayah{font-family:'Amiri Quran',Amiri,serif;font-size:19px;line-height:2.1;margin-top:8px;padding:8px 10px;background:var(--soft);border-radius:12px}
+.fix-mark{color:var(--ok);background:rgba(31,138,91,.15);border-radius:6px;padding:0 3px;font-weight:700}
+.w-miss,.w-bad{cursor:pointer}

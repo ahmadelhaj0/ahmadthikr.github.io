@@ -136,7 +136,7 @@ const qSim = (a, b) => (!a || !b) ? 0 : 1 - lev(a, b) / Math.max(a.length, b.len
 // منقارن الكلام المسموع بالكلمات المطلوبة بالترتيب
 function qAlign(expected, heardText) {
   const H = heardText.split(/\s+/).map(w => qNorm(w, true)).filter(Boolean);
-  const st = expected.map(() => 'todo'); let i = 0;
+  const st = expected.map(() => 'todo'), said = []; let i = 0;
   const sim = (k, h) => Math.max(qSim(expected[k].a, h), qSim(expected[k].b, h));
   for (const h of H) {
     if (i >= expected.length) break;
@@ -145,9 +145,9 @@ function qAlign(expected, heardText) {
     const need = k => { const L = Math.max(expected[k].b.length, h.length); return L <= 3 ? 1 : L <= 5 ? 0.8 : 0.7; };
     for (let j = i; j < Math.min(expected.length, i + 4); j++) if (sim(j, h) >= need(j)) { found = j; break; }
     if (found >= 0) { for (let k = i; k < found; k++) st[k] = 'miss'; st[found] = 'ok'; i = found + 1; }
-    else if (sim(i, h) >= 0.4) { st[i] = 'bad'; i++; }
+    else if (sim(i, h) >= 0.4) { st[i] = 'bad'; said[i] = h; i++; }
   }
-  return { st, pos: i };
+  return { st, pos: i, said };
 }
 
 const TS = { on: false, rec: null, base: '', partial: '', words: [], hide: false, sn: 0, from: 1 };
@@ -176,37 +176,43 @@ async function renderTasmee3(sn, from) {
   <div class="wrap">
     <div class="sw" style="padding:10px 4px"><b>🙈 خبّي الآيات (للحفظ)</b><input type="checkbox" class="tg" id="tsHide" ${TS.hide ? 'checked' : ''}></div>
     <div class="mushaf"><p class="qtext" id="tsText"></p></div>
+    <div id="tsFix"></div>
     <div id="tsHeard" style="font-size:13px;color:var(--muted);min-height:20px;margin:8px 4px"></div>
     <div style="display:flex;gap:10px;justify-content:center;align-items:center;padding:8px 0 30px">
-      <button class="btn ghost sm" id="tsReset">↺ من جديد</button>
+      <button class="btn ghost sm" id="tsReset">من جديد</button>
       <button class="mic" id="tsMic">🎤</button>
       <button class="btn ghost sm" id="tsSkip">تخطّي كلمة</button>
     </div>
   </div>`;
   $('#tsHide').onchange = e => { TS.hide = e.target.checked; qSet('tsHide', TS.hide); tsPaint(); };
   $('#tsMic').onclick = () => TS.on ? tsStop() : tsStart();
-  $('#tsReset').onclick = () => { tsStop(); TS.base = ''; TS.partial = ''; TS.skip = 0; tsPaint(); };
+  $('#tsReset').onclick = () => { tsStop(); TS.base = ''; TS.partial = ''; TS.seen = new Set(); $('#tsFix').innerHTML = ''; tsPaint(); };
+  TS.seen = new Set();
+  // كبسة على كلمة حمرا: بيفرجيك الصحّ وبيسمّعك الآية
+  $('#tsText').onclick = e => { const w = e.target.closest('.w-miss,.w-bad'); if (w) tsShowFix(+w.dataset.k, true); };
   $('#tsSkip').onclick = () => { TS.base += ' ' + TS.words[Math.min(TS.words.length - 1, tsResult().pos)].b; tsPaint(); };
   tsPaint();
 }
 function tsResult() { return qAlign(TS.words, (TS.base + ' ' + TS.partial).trim()); }
 function tsPaint() {
   const box = $('#tsText'); if (!box) return;
-  const { st, pos } = tsResult();
+  const { st, pos, said } = tsResult(); TS.said = said;
+  // غلطة جديدة: هزّة خفيفة وتصحيح فوري
+  st.forEach((x, k) => { if ((x === 'miss' || x === 'bad') && !TS.seen.has(k)) { TS.seen.add(k); try { navigator.vibrate && navigator.vibrate(150); } catch {} tsShowFix(k); } });
   let html = '', lastAyah = 0;
   TS.words.forEach((x, k) => {
     if (x.ayah !== lastAyah && lastAyah) html += `<span class="anum">﴿${arNum(lastAyah)}﴾</span> `;
     lastAyah = x.ayah;
     const cls = st[k] === 'ok' ? 'w-ok' : st[k] === 'miss' ? 'w-miss' : st[k] === 'bad' ? 'w-bad' : (k === pos ? 'w-next' : '');
     const hidden = TS.hide && st[k] === 'todo';
-    html += `<span class="w ${cls} ${hidden ? 'w-hid' : ''}">${hidden ? '••••' : esc(x.w)}</span> `;
+    html += `<span class="w ${cls} ${hidden ? 'w-hid' : ''}" data-k="${k}">${hidden ? '••••' : esc(x.w)}</span> `;
   });
   if (lastAyah) html += `<span class="anum">﴿${arNum(lastAyah)}﴾</span>`;
   box.innerHTML = html;
   const ok = st.filter(x => x === 'ok').length, err = st.filter(x => x === 'miss' || x === 'bad').length;
   $('#tsBar').style.width = (pos / TS.words.length * 100) + '%';
   $('#tsCnt').textContent = `✓ ${arNum(ok)}  ✗ ${arNum(err)}`;
-  if (pos >= TS.words.length && TS.on) { tsStop(); toast(err ? `خلصت! عندك ${arNum(err)} غلطات — الحمر 🔴` : 'ما شاء الله! بلا ولا غلطة 🌟'); }
+  if (pos >= TS.words.length && TS.on) { tsStop(); tsSummary(st); }
   const nx = box.querySelector('.w-next'); if (nx && TS.on) nx.scrollIntoView({ block: 'center', behavior: 'smooth' });
 }
 async function tsStart() {
@@ -246,4 +252,48 @@ function tsStop() {
   if ($('#tsHeard')) $('#tsHeard').textContent = '';
   try { NATIVE ? TS.rec && TS.rec.stop() : TS.rec && TS.rec.stop(); } catch {}
   if (TS.partial) { TS.base += ' ' + TS.partial; TS.partial = ''; }
+}
+
+// ---------- التصحيح ----------
+function tsShowFix(k, play) {
+  const x = TS.words[k], box = $('#tsFix'); if (!x || !box) return;
+  const st = tsResult().st[k], said = TS.said && TS.said[k];
+  box.innerHTML = `<div class="fix">
+    <div class="fix-h">${st === 'miss' ? '⚠️ نسيت كلمة' : '⚠️ في كلمة غلط'} — آية ${arNum(x.ayah)}</div>
+    ${st === 'bad' && said ? `<div class="fix-row"><span>انت قلت:</span><b class="fix-bad">${esc(said)}</b></div>` : ''}
+    <div class="fix-row"><span>الصحيح:</span><b class="fix-ok">${esc(x.w)}</b></div>
+    <div class="fix-ayah">${tsAyahHtml(x.ayah, k)}</div>
+    <div style="display:flex;gap:8px;margin-top:10px">
+      <button class="btn sm" id="fxPlay">🔊 اسمع الآية صحّ</button>
+      <button class="btn sm ghost" id="fxClose">تمام</button>
+    </div></div>`;
+  $('#fxPlay').onclick = () => tsPlayAyah(x.ayah);
+  $('#fxClose').onclick = () => { box.innerHTML = ''; };
+  if (play) tsPlayAyah(x.ayah);
+}
+// الآية كاملة والكلمة الغلط معلّمة
+function tsAyahHtml(a, k) {
+  return TS.words.map((w, i) => w.ayah !== a ? '' : `<span class="${i === k ? 'fix-mark' : ''}">${esc(w.w)}</span>`).join(' ') + ` <span class="anum">﴿${arNum(a)}﴾</span>`;
+}
+// منوقّف الميكروفون، منسمّع الآية بصوت القارئ، وبعدين منرجع نسمع
+function tsPlayAyah(a) {
+  if (!navigator.onLine) return toast('سماع التصحيح بدّو نت 📶');
+  const wasOn = TS.on; if (wasOn) tsStop();
+  const au = TS.audio || (TS.audio = new Audio());
+  au.src = qaUrl(TS.sn, a);
+  au.onended = () => { if (wasOn && location.hash.startsWith('#tasmee3-')) tsStart(); };
+  au.onerror = () => toast('ما قدرنا نشغّل الصوت — شيّك النت');
+  au.play().catch(() => {});
+  toast('🔊 اسمع وردّد ورا القارئ');
+}
+function tsSummary(st) {
+  const bad = st.map((x, k) => (x === 'miss' || x === 'bad') ? k : -1).filter(k => k >= 0);
+  const box = $('#tsFix'); if (!box) return;
+  if (!bad.length) { box.innerHTML = `<div class="fix" style="text-align:center"><div style="font-size:34px">🌟</div><div class="fix-h" style="color:var(--ok)">ما شاء الله! سمّعت بلا ولا غلطة</div></div>`; return; }
+  box.innerHTML = `<div class="fix"><div class="fix-h">خلصت — عندك ${arNum(bad.length)} ${bad.length === 1 ? 'غلطة' : 'غلطات'}. هيدي التصحيحات:</div>
+    ${bad.map(k => `<div class="fix-row" style="cursor:pointer" data-k="${k}"><span>آية ${arNum(TS.words[k].ayah)}:</span>${st[k] === 'bad' && TS.said[k] ? `<b class="fix-bad">${esc(TS.said[k])}</b><span>الصحيح</span>` : '<span>نسيت</span>'}<b class="fix-ok">${esc(TS.words[k].w)}</b><span style="margin-inline-start:auto">🔊</span></div>`).join('')}
+    <button class="btn block" id="fxAgain" style="margin-top:10px">سمّع مرّة تانية</button></div>`;
+  box.querySelectorAll('[data-k]').forEach(r => r.onclick = () => tsPlayAyah(TS.words[+r.dataset.k].ayah));
+  $('#fxAgain').onclick = () => $('#tsReset').click();
+  box.scrollIntoView({ block: 'center', behavior: 'smooth' });
 }
