@@ -194,6 +194,7 @@ function qAlign(expected, heardText, tentative, final) {
 const TS = { on: false, rec: null, base: '', partial: '', words: [], hide: false, sn: 0, from: 1 };
 async function renderTasmee3(sn, from) {
   if (TS.on) tsStop();
+  TS.accept = false;
   const Q = await loadQuran();
   if (!sn) { // اختيار السورة
     const last = qGet('last', null);
@@ -216,6 +217,7 @@ async function renderTasmee3(sn, from) {
   app.innerHTML = `<div class="rhead"><div class="wrap"><div class="row"><h1>🎤 ${esc(s.n)} — من آية ${arNum(from)}</h1><a class="seg" href="#tasmee3" style="padding:6px 12px;color:#fff;text-decoration:none">رجوع</a></div>
     <div style="display:flex;align-items:center;gap:10px;margin-top:10px"><div class="bar" style="flex:1;margin-top:0"><i id="tsBar"></i></div><span id="tsCnt" style="font-size:13px;white-space:nowrap"></span></div></div></div>
   <div class="wrap">
+    ${NATIVE ? `<div class="seg2" id="tsEng" style="margin-top:12px"><button data-e="google">🎤 عادي</button><button data-e="whisper">✨ دقيق (ترتيل)</button></div><div id="tsModel"></div>` : ''}
     <div class="sw" style="padding:10px 4px"><b>🙈 خبّي الآيات (للحفظ)</b><input type="checkbox" class="tg" id="tsHide" ${TS.hide ? 'checked' : ''}></div>
     <div class="mushaf"><p class="qtext" id="tsText"></p></div>
     <div id="tsFix"></div>
@@ -228,9 +230,11 @@ async function renderTasmee3(sn, from) {
     <div style="text-align:center;margin-top:-18px;padding-bottom:24px"><button class="linkbtn" id="tsDone">خلصت؟ فرجيني غلطاتي</button>
     </div>
   </div>`;
+  TS.accept = true;
+  if (NATIVE) tsEngineUI();
   $('#tsHide').onchange = e => { TS.hide = e.target.checked; qSet('tsHide', TS.hide); tsPaint(); };
   $('#tsMic').onclick = () => TS.on ? tsStop() : tsStart();
-  $('#tsReset').onclick = () => { tsStop(); TS.base = ''; TS.partial = ''; TS.done = false; TS.summed = false; TS.lastPos = -1; TS.seen = new Set(); $('#tsFix').innerHTML = ''; tsPaint(); };
+  $('#tsReset').onclick = () => { tsStop(); TS.accept = false; TS.base = ''; TS.partial = ''; TS.done = false; TS.summed = false; TS.lastPos = -1; TS.seen = new Set(); $('#tsFix').innerHTML = ''; tsPaint(); };
   $('#tsDone').onclick = () => { tsStop(); TS.done = true; tsPaint(); };
   TS.seen = new Set();
   // كبسة على كلمة حمرا: بيفرجيك الصحّ وبيسمّعك الآية
@@ -271,17 +275,24 @@ function tsPaint() {
   const nx = box.querySelector('.w-next'); if (nx && TS.on && TS.lastPos !== pos) { TS.lastPos = pos; nx.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
 }
 async function tsStart() {
-  TS.on = true; $('#tsMic')?.classList.add('on'); $('#tsHeard').textContent = '🎙️ عم نسمعك… اقرا';
+  if (NATIVE && tsEngine() === 'whisper' && !(await tsModelReady())) { tsEngineUI(); return toast('نزّل ملف التسميع الدقيق أوّل ⬇️'); }
+  TS.on = true; TS.accept = true; $('#tsMic')?.classList.add('on'); $('#tsHeard').textContent = '🎙️ عم نسمعك… اقرا';
   if (NATIVE) {
     const T = TS.rec || (TS.rec = Capacitor.registerPlugin('Tasmee3'));
     if (!TS.lis) {
       TS.lis = true;
-      T.addListener('partial', d => { if (!TS.on) return; TS.partial = d.text || ''; $('#tsHeard') && ($('#tsHeard').textContent = '🎙️ ' + TS.partial); tsPaint(); });
-      T.addListener('final', d => { if (!TS.on) return; if (d.text) TS.base += ' ' + d.text; TS.partial = ''; tsPaint(); });
+      T.addListener('partial', d => { if (!TS.on || !TS.accept) return; TS.partial = d.text || ''; $('#tsHeard') && ($('#tsHeard').textContent = '🎙️ ' + TS.partial); tsPaint(); });
+      // بالتسميع الدقيق آخر قطعة ممكن توصل بعد ما توقّف — منقبلها
+      T.addListener('final', d => { if (!TS.accept || (!TS.on && TS.eng !== 'whisper')) return; if (d.text) TS.base += ' ' + d.text; TS.partial = ''; tsPaint(); });
       T.addListener('error', d => { toast(d.message || 'ما زبط الميكروفون'); });
-      T.addListener('state', d => { if (d.status === 'stopped' && TS.on) tsStop(); });
+      T.addListener('state', d => {
+        if (d.status === 'stopped' && TS.on) tsStop();
+        if (d.status === 'loading' && TS.on) $('#tsHeard') && ($('#tsHeard').textContent = '⏳ عم نحضّر التسميع الدقيق…');
+        if (d.status === 'listening' && TS.on) $('#tsHeard') && ($('#tsHeard').textContent = '🎙️ عم نسمعك… اقرا');
+      });
     }
-    try { await T.start(); } catch (e) { toast(e.message || 'ما زبط الميكروفون'); tsStop(); }
+    TS.eng = tsEngine();
+    try { await T.start({ engine: TS.eng }); } catch (e) { toast(e.message || 'ما زبط الميكروفون'); tsStop(); }
     return;
   }
   const C = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -302,7 +313,9 @@ function tsStop() {
   TS.on = false; $('#tsMic')?.classList.remove('on');
   if ($('#tsHeard')) $('#tsHeard').textContent = '';
   try { const p = TS.rec && TS.rec.stop(); p && p.catch && p.catch(() => {}); } catch {}
-  if (TS.partial) { TS.base += ' ' + TS.partial; TS.partial = ''; }
+  // بالدقيق آخر قطعة جايي كنتيجة نهائية، فما منزيد المبدئية
+  if (TS.partial && TS.eng !== 'whisper') TS.base += ' ' + TS.partial;
+  TS.partial = '';
 }
 
 // ---------- التصحيح ----------
@@ -347,4 +360,46 @@ function tsSummary(st) {
   box.querySelectorAll('[data-k]').forEach(r => r.onclick = () => tsPlayAyah(TS.words[+r.dataset.k].ayah));
   $('#fxAgain').onclick = () => $('#tsReset').click();
   box.scrollIntoView({ block: 'center', behavior: 'smooth' });
+}
+
+// ---------- التسميع الدقيق (نموذج ترتيل عالتلفون) ----------
+const MODEL_URL = 'https://github.com/ahmadelhaj0/ahmadthikr.github.io/releases/download/model-v1/quran-whisper-base-q8_0.bin';
+const tsEngine = () => qGet('engine', 'google');
+const tsPlugin = () => TS.rec || (TS.rec = Capacitor.registerPlugin('Tasmee3'));
+async function tsModelReady() { try { return !!(await tsPlugin().modelStatus()).ready; } catch { return false; } }
+const MB = b => arNum(Math.round(b / 1048576));
+async function tsEngineUI() {
+  const seg = $('#tsEng'), box = $('#tsModel'); if (!seg || !box) return;
+  const eng = tsEngine();
+  seg.querySelectorAll('button').forEach(b => { b.classList.toggle('on', b.dataset.e === eng); b.onclick = () => { if (TS.on) tsStop(); qSet('engine', b.dataset.e); tsEngineUI(); }; });
+  if (eng !== 'whisper') { box.innerHTML = ''; return; }
+  let st = {}; try { st = await tsPlugin().modelStatus(); } catch {}
+  if (st.supported === false) { box.innerHTML = `<div class="fix" style="border-color:var(--line)">هالتلفون ما بيدعم التسميع الدقيق 😕 استعمل العادي.</div>`; return; }
+  if (st.ready) { box.innerHTML = `<div class="mdl ok">✨ التسميع الدقيق جاهز — بيشتغل بلا نت. <button class="linkbtn" id="mdlDel">مسح الملف (${MB(st.size)} ميغا)</button></div>`;
+    $('#mdlDel').onclick = async () => { if (!confirm('أكيد بدّك تمسح ملف التسميع الدقيق؟')) return; await tsPlugin().deleteModel(); qSet('engine', 'google'); tsEngineUI(); };
+    return; }
+  if (TS.dl) return tsDlPaint();
+  box.innerHTML = `<div class="mdl">
+    <div style="font-weight:800;margin-bottom:6px">✨ التسميع الدقيق</div>
+    <div style="font-size:13px;line-height:1.8;color:var(--muted)">بيستعمل نموذج ترتيل المدرّب عالتلاوة، شغّال عالتلفون نفسو. أدقّ بالتلاوة والمدود، بس التصحيح بيجي بعد ثانية أو تنتين.<br>بدّو <b>تنزيل مرّة وحدة</b> (حوالي ٨٠ ميغا) — الأحسن عالـ WiFi. بعدها بيشتغل بلا نت.</div>
+    <button class="btn block" id="mdlGo" style="margin-top:10px">⬇️ نزّل التسميع الدقيق</button></div>`;
+  $('#mdlGo').onclick = tsDownload;
+}
+function tsDlPaint() {
+  const box = $('#tsModel'); if (!box || !TS.dl) return;
+  const { done, total } = TS.dl, pct = total ? Math.round(done / total * 100) : 0;
+  box.innerHTML = `<div class="mdl"><div style="font-weight:800">⬇️ عم ينزل… ${arNum(pct)}٪</div>
+    <div class="bar" style="margin:8px 0"><i style="width:${pct}%"></i></div>
+    <div style="font-size:12px;color:var(--muted)">${MB(done)} من ${total ? MB(total) : '؟'} ميغا — فيك تضلّ عالصفحة أو تفلّ وترجع</div>
+    <button class="linkbtn" id="mdlCancel" style="margin-top:6px">إلغاء</button></div>`;
+  $('#mdlCancel').onclick = () => tsPlugin().cancelDownload();
+}
+async function tsDownload() {
+  if (!navigator.onLine) return toast('التنزيل بدّو نت 📶');
+  const P = tsPlugin();
+  TS.dl = { done: 0, total: 0 }; tsDlPaint();
+  if (!TS.dlLis) { TS.dlLis = true; P.addListener('download', d => { TS.dl = { done: d.done, total: d.total }; tsDlPaint(); }); }
+  try { await P.downloadModel({ url: MODEL_URL }); TS.dl = null; toast('✨ التسميع الدقيق جاهز!'); }
+  catch (e) { TS.dl = null; toast(e.message || 'ما زبط التنزيل'); }
+  tsEngineUI();
 }

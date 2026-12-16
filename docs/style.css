@@ -247,3 +247,6 @@ body.kb{padding-bottom:0}
 .fix-ayah{font-family:'Amiri Quran',Amiri,serif;font-size:19px;line-height:2.1;margin-top:8px;padding:8px 10px;background:var(--soft);border-radius:12px}
 .fix-mark{color:var(--ok);background:rgba(31,138,91,.15);border-radius:6px;padding:0 3px;font-weight:700}
 .w-miss,.w-bad{cursor:pointer}
+
+.mdl{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:12px 14px;margin:0 0 8px;font-size:14px}
+.mdl.ok{font-size:13px;color:var(--ok);display:flex;align-items:center;gap:8px;flex-wrap:wrap}
