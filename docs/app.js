@@ -10,6 +10,17 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
 
+// الوضع الليلي وحجم الخط (محفوظين عالجهاز)
+function applyLook() {
+  const th = localStorage.getItem('theme') || 'auto';
+  const dark = th === 'dark' || (th === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  document.querySelector('meta[name=theme-color]')?.setAttribute('content', dark ? '#0b1f18' : '#0f3d2e');
+  document.documentElement.style.setProperty('--dk-fs', (+localStorage.getItem('fs') || 21) + 'px');
+}
+applyLook();
+try { matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyLook); } catch {}
+
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('on'), 2600); }
 class Offline extends Error { constructor() { super('ما في نت — جرّب بعدين 📶'); this.offline = true; } }
 // طبقة صغيرة بتربط التطبيق بـ Supabase
@@ -39,10 +50,10 @@ async function api(path, opts = {}) {
   let x;
   if (path === '/me' && m === 'GET') { const r = await rpc('me'); return { user: r.user, stats: r.stats, vapidPublicKey: CFG.VAPID_PUBLIC_KEY }; }
   if (path === '/me' && m === 'PUT') {
-    const allowed = ['name', 'lat', 'lng', 'city', 'tz', 'method', 'madhab', 'notify_prayers', 'notify_adhkar'];
+    const allowed = ['name', 'lat', 'lng', 'city', 'tz', 'method', 'madhab', 'notify_prayers', 'notify_adhkar', 'prefs'];
     const upd = Object.fromEntries(Object.entries(b).filter(([k, v]) => allowed.includes(k) && v !== undefined));
     if ('lat' in upd) { upd.lat = Number(upd.lat); upd.lng = Number(upd.lng); if (isNaN(upd.lat) || isNaN(upd.lng) || Math.abs(upd.lat) > 90 || Math.abs(upd.lng) > 180) throw new Error('موقع غير صحيح'); }
-    let r; try { r = await sb.from('profiles').update(upd).eq('id', S.uid).select('id,name,invite_code,lat,lng,city,tz,method,madhab,notify_prayers,notify_adhkar').single(); } catch (e) { fail(e); }
+    let r; try { r = await sb.from('profiles').update(upd).eq('id', S.uid).select('id,name,invite_code,lat,lng,city,tz,method,madhab,notify_prayers,notify_adhkar,prefs').single(); } catch (e) { fail(e); }
     if (r.error) fail(r.error);
     return { user: r.data };
   }
@@ -57,6 +68,11 @@ async function api(path, opts = {}) {
   if ((x = path.match(/^\/friends\/([\w-]+)$/)) && m === 'DELETE') { await rpc('remove_friend', { fid: x[1] }); return { ok: true }; }
   if (path === '/push/subscribe') { await rpc('save_subscription', { sub: b.subscription }); return { ok: true }; }
   if (path === '/push/test') return invoke({ action: 'test' });
+  if (path === '/groups') return rpc('my_groups');
+  if (path === '/groups/create') return rpc('create_group', { gname: b.name });
+  if (path === '/groups/join') return rpc('join_group', { gcode: b.code });
+  if ((x = path.match(/^\/groups\/([\w-]+)\/leave$/))) { await rpc('leave_group', { gid: x[1] }); return { ok: true }; }
+  if ((x = path.match(/^\/groups\/([\w-]+)$/))) return { people: (await rpc('group_dashboard', { gid: x[1] })).map(flat) };
   throw new Error('مسار مش معروف: ' + path);
 }
 const AUTH_AR = [
@@ -71,12 +87,33 @@ const authMsg = e => (AUTH_AR.find(([re]) => re.test(e?.message || '')) || [, is
 const fmt = d => new Date(d).toLocaleTimeString('ar-LB', { hour: 'numeric', minute: '2-digit', timeZone: S.user?.tz || undefined });
 function localDay() { return new Intl.DateTimeFormat('en-CA', { timeZone: S.user?.tz || undefined }).format(new Date()); }
 
+// ============ إعدادات إضافية (محفوظة بالحساب) ============
+const PREF_DEFAULTS = { adj: {}, before: 0, after_prayer: false, sleep: null, friday: true, fasting: false };
+const P = () => ({ ...PREF_DEFAULTS, ...(S.user?.prefs || {}) });
+async function savePrefs(patch) {
+  const prefs = { ...P(), ...patch };
+  S.user = (await api('/me', { method: 'PUT', body: { prefs } })).user; cacheMe(); nativeSchedule();
+}
+// التاريخ الهجري (أم القرى)
+function hijri(offsetDays = 0, opts = { day: 'numeric', month: 'long', year: 'numeric' }) {
+  try { return new Intl.DateTimeFormat('ar-SA-u-ca-islamic-umalqura', { ...opts, timeZone: S.user?.tz || undefined }).format(new Date(Date.now() + offsetDays * 86400e3)); } catch { return ''; }
+}
+function hijriDay(offsetDays = 0) {
+  try { return parseInt(new Intl.DateTimeFormat('en-u-ca-islamic-umalqura-nu-latn', { day: 'numeric', timeZone: S.user?.tz || undefined }).format(new Date(Date.now() + offsetDays * 86400e3)), 10); } catch { return 0; }
+}
+function weekdayOf(offsetDays = 0) { // 0=أحد … 5=جمعة
+  const k = new Intl.DateTimeFormat('en-US', { weekday: 'short', timeZone: S.user?.tz || undefined }).format(new Date(Date.now() + offsetDays * 86400e3));
+  return ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(k);
+}
+
 // ============ المواقيت (محسوبة عالجهاز — بتشتغل بلا نت) ============
 function localPrayerTimes(dateOffsetDays = 0) {
   const u = S.user; if (u.lat == null || !window.adhan) return null;
   const parts = new Intl.DateTimeFormat('en-CA', { timeZone: u.tz || undefined }).format(new Date(Date.now() + dateOffsetDays * 86400e3)).split('-').map(Number);
   const params = (adhan.CalculationMethod[u.method] || adhan.CalculationMethod.MuslimWorldLeague)();
   params.madhab = u.madhab === 'Hanafi' ? adhan.Madhab.Hanafi : adhan.Madhab.Shafi;
+  const adj = (u.prefs && u.prefs.adj) || {};
+  params.adjustments = { fajr: +adj.fajr || 0, sunrise: 0, dhuhr: +adj.dhuhr || 0, asr: +adj.asr || 0, maghrib: +adj.maghrib || 0, isha: +adj.isha || 0 };
   const pt = new adhan.PrayerTimes(new adhan.Coordinates(u.lat, u.lng), new Date(parts[0], parts[1] - 1, parts[2]), params);
   return { fajr: pt.fajr, sunrise: pt.sunrise, dhuhr: pt.dhuhr, asr: pt.asr, maghrib: pt.maghrib, isha: pt.isha };
 }
@@ -112,9 +149,19 @@ function renderAuth(mode = 'login') {
         <div class="err" id="aerr"></div>
         <button class="btn block">${mode === 'login' ? 'دخول' : 'إنشاء الحساب'}</button>
       </form>
+      ${mode === 'login' ? `<button class="linkbtn" id="forgot">نسيت كلمة السر؟</button>` : ''}
     </div>
   </div></div>`;
   app.querySelectorAll('.tabs button').forEach(b => b.onclick = () => renderAuth(b.dataset.m));
+  if ($('#forgot')) $('#forgot').onclick = async () => {
+    const email = String($('#af').email.value || '').trim().toLowerCase();
+    if (!email) { $('#aerr').textContent = 'اكتب إيميلك فوق أوّل، وبعدين اكبس «نسيت كلمة السر؟»'; return; }
+    try {
+      const r = await sb.auth.resetPasswordForEmail(email, { redirectTo: SITE_URL });
+      if (r.error) throw r.error;
+      $('#aerr').style.color = 'var(--ok)'; $('#aerr').textContent = '📧 إذا الإيميل مسجّل، بيوصلك رابط لتغيّر كلمة السر (شيّك الـ Spam كمان).';
+    } catch (e) { $('#aerr').textContent = authMsg(e); }
+  };
   $('#af').onsubmit = async e => {
     e.preventDefault();
     const f = Object.fromEntries(new FormData(e.target));
@@ -132,6 +179,22 @@ function renderAuth(mode = 'login') {
       history.replaceState(null, '', location.pathname + '#home');
       await boot();
     } catch (err) { $('#aerr').textContent = authMsg(err); btn.disabled = false; }
+  };
+}
+// لما يفتح رابط «تغيير كلمة السر» من الإيميل
+function renderRecovery() {
+  window.__booted = true; $('#nav').classList.add('hidden');
+  app.innerHTML = `<div class="auth"><div class="wrap" style="width:100%"><div class="logo"><div class="mk">ذِكر</div></div>
+    <div class="card"><h3 style="margin-top:0">🔑 كلمة سر جديدة</h3>
+    <form id="rf"><div class="field"><label>كلمة السر الجديدة</label><input class="in" name="p1" type="password" required minlength="6" dir="ltr" autocomplete="new-password"></div>
+    <div class="field"><label>عيدها</label><input class="in" name="p2" type="password" required minlength="6" dir="ltr" autocomplete="new-password"></div>
+    <div class="err" id="rerr"></div><button class="btn block">حفظ</button></form></div></div></div>`;
+  $('#rf').onsubmit = async e => {
+    e.preventDefault(); const f = e.target;
+    if (f.p1.value !== f.p2.value) return $('#rerr').textContent = 'الكلمتين مش متل بعض';
+    const r = await sb.auth.updateUser({ password: f.p1.value });
+    if (r.error) return $('#rerr').textContent = authMsg(r.error);
+    S.recovery = false; toast('تغيّرت كلمة السر ✓'); history.replaceState(null, '', location.pathname + '#home'); boot();
   };
 }
 function logout() { S.token = null; ['cache:me', 'queue'].forEach(k => localStorage.removeItem(k)); sb.auth.signOut({ scope: 'local' }).catch(() => {}); renderAuth(); }
@@ -185,7 +248,8 @@ const NP = NATIVE ? {
   Alarm: Capacitor.registerPlugin('PrayerAlarm'),
   Widget: Capacitor.registerPlugin('ThikrWidget'),
 } : null;
-const SITE_URL = CFG.SITE_URL || (NATIVE ? 'https://ahmadelhaj0.github.io/' : location.origin + location.pathname);
+const SITE_URL = CFG.SITE_URL || (NATIVE ? 'https://ahmadelhaj0.github.io/ahmadthikr.github.io/' : location.origin + location.pathname);
+const REPO = CFG.REPO || 'ahmadelhaj0/ahmadthikr.github.io';
 const PRAYERS5 = [['fajr', 'الفجر'], ['dhuhr', 'الظهر'], ['asr', 'العصر'], ['maghrib', 'المغرب'], ['isha', 'العشاء']];
 const MSG = {
   m1: ['صباح النور ☀️ أذكار الصباح جاهزة — خمس دقايق بيحموا نهارك كلّو', 'بلّش نهارك بذكر الله 🌅 أذكار الصباح بتستناك', 'قبل ما تنشغل… اذكر ربّك بيذكرك 🤍 «فاذكروني أذكركم»'],
@@ -222,6 +286,7 @@ function buildNativeSchedule(now = Date.now()) {
         notes.push({ id: d * 100 + n, title, body: pickMsg(k, d), at, url: `#read-${kind}` });
       }
     }
+    for (const x of extraReminders(d, t)) if (x.at > now) notes.push(x);
   }
   return { notes, alarms };
 }
@@ -233,7 +298,7 @@ async function nativeWidgets() {
     if (S.user.lat != null) for (let d = 0; d < 30; d++) {
       const t = localPrayerTimes(d); if (!t) break;
       const key = new Intl.DateTimeFormat('en-CA', { timeZone: S.user.tz || undefined }).format(new Date(Date.now() + d * 86400e3));
-      days.push({ d: key, t: ['fajr', 'sunrise', 'dhuhr', 'asr', 'maghrib', 'isha'].map(k => +t[k]) });
+      days.push({ d: key, h: hijri(d), t: ['fajr', 'sunrise', 'dhuhr', 'asr', 'maghrib', 'isha'].map(k => +t[k]) });
     }
     const pack = kind => adhkarFor(kind).map(x => ({ t: x.title, x: x.text, c: x.count }));
     const done = { [localDay()]: { morning: !!S.stats?.today?.morning, evening: !!S.stats?.today?.evening } };
@@ -251,6 +316,32 @@ async function takeWidgetCompletions() {
     await flushQueue();
   } catch (e) { console.error('widget sync', e); }
 }
+// تذكيرات إضافية: قبل الصلاة، أذكار بعد الصلاة، النوم، الجمعة، الصيام (بتستعملها التطبيق والمتصفح)
+function extraReminders(d, t) {
+  const p = P(), out = [];
+  PRAYERS5.forEach(([k, name], i) => {
+    const at = +t[k];
+    if (p.before > 0) out.push({ id: d * 100 + 20 + i, title: `⏳ باقي ${p.before} دقايق لصلاة ${name}`, body: 'تجهّز للصلاة 🤍', at: at - p.before * 60e3, url: '#home' });
+    if (p.after_prayer) out.push({ id: d * 100 + 30 + i, title: '🕌 أذكار بعد الصلاة', body: `لا تنسى أذكار بعد صلاة ${name} 🤍`, at: at + 15 * 60e3, url: '#read-prayer' });
+  });
+  if (p.sleep && /^\d{1,2}:\d{2}$/.test(p.sleep)) {
+    const [hh, mm] = p.sleep.split(':').map(Number);
+    const [y, m, dd] = new Intl.DateTimeFormat('en-CA', { timeZone: S.user?.tz || undefined }).format(new Date(Date.now() + d * 86400e3)).split('-').map(Number);
+    out.push({ id: d * 100 + 40, title: '😴 أذكار النوم', body: 'قبل ما تنام، حصّن حالك بأذكار النوم 🤍', at: +new Date(y, m - 1, dd, hh, mm), url: '#read-sleep' });
+  }
+  if (p.friday && weekdayOf(d) === 5) {
+    out.push({ id: d * 100 + 50, title: '📖 يوم الجمعة — سورة الكهف', body: 'من قرأ سورة الكهف يوم الجمعة أضاء له من النور ما بين الجمعتين ✨', at: +t.sunrise + 2 * 36e5, url: '#home' });
+    out.push({ id: d * 100 + 51, title: '🤍 الصلاة على النبي ﷺ', body: 'أكثروا من الصلاة عليّ يوم الجمعة — اللهم صلّ وسلّم على نبينا محمد', at: +t.dhuhr + 2 * 36e5, url: '#tasbih' });
+    out.push({ id: d * 100 + 52, title: '🤲 ساعة الاستجابة', body: 'آخر ساعة من يوم الجمعة — ادعُ لنفسك ولأهلك ولأصحابك', at: +t.maghrib - 50 * 60e3, url: '#home' });
+  }
+  if (p.fasting) {
+    const wd = weekdayOf(d + 1), hd = hijriDay(d + 1);
+    const why = wd === 1 ? 'بكرا الاثنين' : wd === 4 ? 'بكرا الخميس' : [13, 14, 15].includes(hd) ? `بكرا ${hd} من الشهر الهجري (الأيام البيض)` : '';
+    if (why) out.push({ id: d * 100 + 60, title: '🌙 صيام سنّة', body: `${why} — ناوي تصوم؟ لا تنسى السحور 🤍`, at: +t.isha + 30 * 60e3, url: '#home' });
+  }
+  return out;
+}
+
 async function nativeSchedule() {
   if (!NATIVE || !S.user) return;
   nativeWidgets();
@@ -299,7 +390,7 @@ async function renderHome() {
   const greet = hour < 12 ? 'صباح الخير' : 'مسا الخير';
   app.innerHTML = `
   <div class="hero"><div class="wrap">
-    <div class="top"><div><h1>${greet}، ${esc(u.name)} 🤍</h1><div class="sub">📍 ${esc(u.city || (u.lat != null ? 'موقعك' : 'ما حدّدت موقعك بعد'))}</div></div>
+    <div class="top"><div><h1>${greet}، ${esc(u.name)} 🤍</h1><div class="sub">📍 ${esc(u.city || (u.lat != null ? 'موقعك' : 'ما حدّدت موقعك بعد'))} · 🌙 ${esc(hijri())}</div></div>
     <div class="streak" title="أيام متتالية قريت فيها الصباح والمسا">🔥 ${st.streak}</div></div>
     <div class="next" id="next"></div>
   </div></div>
@@ -310,8 +401,18 @@ async function renderHome() {
       <a class="m" href="#read-morning"><div class="ic">🌅</div><div><div class="h">أذكار الصباح</div><div class="s ${st.today.morning ? 'done' : 'pend'}">${st.today.morning ? '✓ قريتها اليوم' : 'لسّا ما قريتها'}</div></div></a>
       <a class="e" href="#read-evening"><div class="ic">🌙</div><div><div class="h">أذكار المساء</div><div class="s ${st.today.evening ? 'done' : 'pend'}">${st.today.evening ? '✓ قريتها اليوم' : 'لسّا ما قريتها'}</div></div></a>
     </div>
+    <h2 class="sec">أذكار وأدوات</h2>
+    <div class="tools">
+      <a href="#read-prayer"><b>🕌</b><span>بعد الصلاة</span></a>
+      <a href="#read-sleep"><b>😴</b><span>النوم</span></a>
+      <a href="#read-wake"><b>☀️</b><span>الاستيقاظ</span></a>
+      <a href="#tasbih"><b>📿</b><span>السبحة</span><small>${tasbihToday() ? 'اليوم: ' + tasbihToday().toLocaleString('ar-EG') : ''}</small></a>
+      <a href="#qibla"><b>🧭</b><span>القبلة</span></a>
+    </div>
     <h2 class="sec">هالأسبوع</h2>
     <div class="card">${weekHtml(st.week, true)}<div style="display:flex;justify-content:space-between;margin-top:12px;font-size:14px;color:var(--muted)"><span>أطول سلسلة: <b style="color:var(--ink)">${st.best}</b> يوم</span><span>التزام ٣٠ يوم: <b style="color:var(--ink)">${st.pct30}%</b></span></div></div>
+    <h2 class="sec">🏅 أوسمتك</h2>
+    <div class="card">${badgesHtml(st)}</div>
   </div>`;
   await renderBanners();
   if (!navigator.onLine) $('#banners').insertAdjacentHTML('afterbegin', `<div class="banner" style="background:#eef2f7;border-color:#cfd9e6"><b>📶 إنت بلا نت</b>الأذكار والمواقيت شغّالين عادي، ويلّي بتقراه بينحفظ وبيتزامن لمّا يرجع النت.</div>`);
@@ -339,7 +440,9 @@ async function renderBanners() {
   if (isIOS && !standalone) h += `<div class="banner"><b>📲 نزّل التطبيق عالآيفون</b>اكبس زر المشاركة <b style="display:inline">⎋</b> تحت بسفاري، بعدين «إضافة إلى الشاشة الرئيسية». هيك بتوصلك الإشعارات (iOS 16.4 وطالع).</div>`;
   else if (!(await pushOn())) h += `<div class="banner"><b>🔔 فعّل الإشعارات</b>لنذكّرك بمواقيت الصلاة، ونبعتلك إذا ما قريت الأذكار، وتوصلك تذكيرات أصحابك.<div style="margin-top:10px"><button class="btn sm" id="pushBtn">فعّل هلّق</button></div></div>`;
   if (S.deferredInstall) h += `<div class="banner" style="background:#e7f4ec;border-color:#bfe0cc"><b>📲 نزّل التطبيق</b>حطّو عالشاشة الرئيسية متل أي تطبيق.<div style="margin-top:10px"><button class="btn sm" id="instBtn">تنزيل</button></div></div>`;
+  if (S.update) h = `<div class="banner" style="background:#e7f4ec;border-color:#bfe0cc"><b>🆕 في نسخة جديدة من ذِكر (${esc(S.update.v)})</b>فيها تحسينات وتصليحات. نزّلها وركّبها فوق القديمة، وما بيروح شي.<div style="margin-top:10px"><button class="btn sm" id="updBtn">نزّلها</button></div></div>` + h;
   box.innerHTML = h;
+  if ($('#updBtn')) $('#updBtn').onclick = () => { location.href = S.update.url; };
   if ($('#pushBtn')) $('#pushBtn').onclick = async () => { try { await enablePush(); toast('تفعّلت الإشعارات ✓'); renderBanners(); } catch (e) { toast(e.message); } };
   if ($('#instBtn')) $('#instBtn').onclick = async () => { S.deferredInstall.prompt(); await S.deferredInstall.userChoice; S.deferredInstall = null; renderBanners(); };
 }
@@ -367,17 +470,130 @@ function weekHtml(week, labels) {
   }).join('')}</div>`;
 }
 
+// ============ الأوسمة ============
+const BADGES = [
+  { e: '🌱', t: 'البداية', d: 'أوّل يوم كامل', ok: s => s.best >= 1 },
+  { e: '🔥', t: '٣ أيام', d: '٣ أيام ورا بعض', ok: s => s.best >= 3 },
+  { e: '⭐', t: 'أسبوع', d: '٧ أيام ورا بعض', ok: s => s.best >= 7 },
+  { e: '🌟', t: 'أسبوعين', d: '١٤ يوم ورا بعض', ok: s => s.best >= 14 },
+  { e: '🏆', t: 'شهر', d: '٣٠ يوم ورا بعض', ok: s => s.best >= 30 },
+  { e: '💎', t: '١٠٠ يوم', d: '١٠٠ يوم ورا بعض', ok: s => s.best >= 100 },
+  { e: '📿', t: '١٠٠ مرّة', d: 'قريت الأذكار ١٠٠ مرّة', ok: s => s.total >= 100 },
+  { e: '👑', t: '٥٠٠ مرّة', d: 'قريت الأذكار ٥٠٠ مرّة', ok: s => s.total >= 500 },
+];
+const myBadges = st => BADGES.filter(b => b.ok(st));
+function badgesHtml(st) {
+  const got = myBadges(st), next = BADGES.find(b => !b.ok(st));
+  return `<div class="badges">${BADGES.map(b => `<div class="bd ${b.ok(st) ? 'on' : ''}" title="${b.d}"><b>${b.e}</b><span>${b.t}</span></div>`).join('')}</div>
+    <div style="font-size:13px;color:var(--muted);margin-top:10px;text-align:center">${got.length ? `عندك ${got.length.toLocaleString('ar-EG')} من ${BADGES.length.toLocaleString('ar-EG')}` : 'كمّل يوم كامل (صباح ومسا) لتاخد أوّل وسام 🌱'}${next ? ` · الجاي: ${next.e} ${next.d}` : ' · خلّصتن كلّن! 🎉'}</div>`;
+}
+
+// ============ «في نسخة جديدة» (تطبيق الأندرويد) ============
+async function checkUpdate() {
+  if (!NATIVE) return;
+  try {
+    const last = +localStorage.getItem('updChecked') || 0;
+    let rel = JSON.parse(localStorage.getItem('updRel') || 'null');
+    if (!rel || Date.now() - last > 6 * 36e5) {
+      const r = await fetch(`https://api.github.com/repos/${REPO}/releases/latest`, { headers: { Accept: 'application/vnd.github+json' } });
+      if (!r.ok) return;
+      const j = await r.json(); rel = { tag: j.tag_name, url: `https://github.com/${REPO}/releases/latest/download/thikr.apk` };
+      localStorage.setItem('updRel', JSON.stringify(rel)); localStorage.setItem('updChecked', String(Date.now()));
+    }
+    const info = await NP.App.getInfo();
+    const latest = parseInt(String(rel.tag).split('.').pop(), 10), mine = parseInt(info.build, 10);
+    if (latest > mine) { S.update = { v: String(rel.tag).replace(/^v/, ''), url: rel.url }; if ($('#banners')) renderBanners(); }
+  } catch (e) { console.error('update', e); }
+}
+
+// ============ السبحة ============
+const TASBIH = ['سبحان الله', 'الحمد لله', 'الله أكبر', 'لا إله إلا الله', 'أستغفر الله', 'اللهم صلّ وسلّم على نبينا محمد', 'لا حول ولا قوة إلا بالله', 'سبحان الله وبحمده، سبحان الله العظيم'];
+function tasbihState() {
+  let st; try { st = JSON.parse(localStorage.getItem('tasbih') || '{}'); } catch { st = {}; }
+  return { i: 0, goal: 33, count: 0, totals: {}, ...st };
+}
+function tasbihSave(st) { localStorage.setItem('tasbih', JSON.stringify(st)); }
+function tasbihToday() { return tasbihState().totals[localDay()] || 0; }
+function renderTasbih() {
+  const st = tasbihState();
+  const goals = [33, 100, 1000, 0];
+  app.innerHTML = `
+  <div class="rhead"><div class="wrap"><div class="row"><h1>📿 السبحة</h1><a class="seg" href="#home" style="padding:6px 12px;color:#fff;text-decoration:none">رجوع</a></div></div></div>
+  <div class="wrap">
+    <div class="chips" style="margin-top:14px">${TASBIH.map((t, i) => `<button class="chip ${i === st.i ? 'on' : ''}" data-i="${i}">${t}</button>`).join('')}</div>
+    <div class="chips">${goals.map(g => `<button class="chip ${g === st.goal ? 'on' : ''}" data-g="${g}">${g ? g.toLocaleString('ar-EG') + ' مرّة' : 'بلا حدّ'}</button>`).join('')}</div>
+    <div class="tz-wrap">
+      <div class="tz-text">${TASBIH[st.i]}</div>
+      <button class="tz-btn" id="tzBtn"><span id="tzN">${st.count.toLocaleString('ar-EG')}</span><small>${st.goal ? 'من ' + st.goal.toLocaleString('ar-EG') : 'اكبس'}</small></button>
+      <div style="display:flex;gap:10px;justify-content:center;margin-top:16px"><button class="btn ghost sm" id="tzReset">↺ صفّر</button></div>
+      <div class="tz-total">مجموع اليوم: <b id="tzT">${tasbihToday().toLocaleString('ar-EG')}</b></div>
+    </div>
+  </div>`;
+  const upd = () => { $('#tzN').textContent = st.count.toLocaleString('ar-EG'); $('#tzT').textContent = (st.totals[localDay()] || 0).toLocaleString('ar-EG'); };
+  $('#tzBtn').onclick = () => {
+    st.count++; const day = localDay(); st.totals = { [day]: (st.totals[day] || 0) + 1 }; // منخلّي اليوم بس
+    const done = st.goal && st.count % st.goal === 0;
+    if (navigator.vibrate) navigator.vibrate(done ? [60, 60, 60] : 10);
+    if (done) toast(`ما شاء الله! خلّصت ${st.goal.toLocaleString('ar-EG')} 🤍`);
+    tasbihSave(st); upd();
+  };
+  $('#tzReset').onclick = () => { st.count = 0; tasbihSave(st); upd(); };
+  app.querySelectorAll('[data-i]').forEach(b => b.onclick = () => { st.i = +b.dataset.i; st.count = 0; tasbihSave(st); renderTasbih(); });
+  app.querySelectorAll('[data-g]').forEach(b => b.onclick = () => { st.goal = +b.dataset.g; st.count = 0; tasbihSave(st); renderTasbih(); });
+}
+
+// ============ القبلة ============
+function qiblaBearing(lat, lng) {
+  const k = { lat: 21.4225 * Math.PI / 180, lng: 39.8262 * Math.PI / 180 }, a = lat * Math.PI / 180, d = k.lng - lng * Math.PI / 180;
+  return (Math.atan2(Math.sin(d), Math.cos(a) * Math.tan(k.lat) - Math.sin(a) * Math.cos(d)) * 180 / Math.PI + 360) % 360;
+}
+function renderQibla() {
+  const u = S.user;
+  const head = `<div class="rhead"><div class="wrap"><div class="row"><h1>🧭 القبلة</h1><a class="seg" href="#home" style="padding:6px 12px;color:#fff;text-decoration:none">رجوع</a></div></div></div>`;
+  if (u.lat == null) { app.innerHTML = head + `<div class="wrap"><div class="card empty" style="margin-top:16px">حدّد موقعك أوّل من الإعدادات 📍</div></div>`; return; }
+  const q = qiblaBearing(u.lat, u.lng);
+  const dirs = ['الشمال', 'الشمال الشرقي', 'الشرق', 'الجنوب الشرقي', 'الجنوب', 'الجنوب الغربي', 'الغرب', 'الشمال الغربي'];
+  app.innerHTML = head + `<div class="wrap"><div class="card" style="margin-top:16px;text-align:center">
+    <div class="compass" id="cmp"><div class="dial" id="dial"><span class="nN">ش</span><div class="qarrow" style="transform:rotate(${q}deg)"><i>🕋</i></div></div><div class="needle"></div></div>
+    <div style="font-size:18px;font-weight:800;margin-top:14px">القبلة: ${Math.round(q).toLocaleString('ar-EG')}° من الشمال</div>
+    <div style="color:var(--muted);margin-top:4px">باتجاه ${dirs[Math.round(q / 45) % 8]}</div>
+    <div id="qHint" style="color:var(--muted);font-size:13px;margin-top:12px">حطّ التلفون مسطّح، ولفّ لحتى يصير 🕋 فوق عند الخطّ الذهبي.</div>
+    <button class="btn ghost sm" id="qStart" style="margin-top:12px">شغّل البوصلة</button>
+  </div></div>`;
+  const dial = $('#dial');
+  const onOri = e => {
+    let h = null;
+    if (typeof e.webkitCompassHeading === 'number') h = e.webkitCompassHeading;
+    else if (e.absolute && typeof e.alpha === 'number') h = 360 - e.alpha;
+    if (h == null || !$('#dial')) return;
+    dial.style.transform = `rotate(${-h}deg)`;
+    const diff = Math.abs(((q - h + 540) % 360) - 180);
+    $('#qHint').textContent = diff < 5 ? '✅ إنت باتجاه القبلة' : `لفّ ${Math.round(diff).toLocaleString('ar-EG')}°`;
+    $('#cmp').classList.toggle('ok', diff < 5);
+  };
+  const start = async () => {
+    try { if (typeof DeviceOrientationEvent !== 'undefined' && DeviceOrientationEvent.requestPermission) await DeviceOrientationEvent.requestPermission(); } catch {}
+    removeEventListener('deviceorientationabsolute', S.qh); removeEventListener('deviceorientation', S.qh);
+    S.qh = onOri;
+    if ('ondeviceorientationabsolute' in window) addEventListener('deviceorientationabsolute', onOri); else addEventListener('deviceorientation', onOri);
+    $('#qStart').style.display = 'none';
+  };
+  $('#qStart').onclick = start;
+  if (!(typeof DeviceOrientationEvent !== 'undefined' && DeviceOrientationEvent.requestPermission)) start();
+}
+
 // ============ قارئ الأذكار ============
 function progKey(kind) { return `prog:${kind}:${localDay()}`; }
 function renderReader(kind) {
   const list = adhkarFor(kind);
   const prog = JSON.parse(localStorage.getItem(progKey(kind)) || '{}');
-  const isDone = S.stats.today[kind];
+  const main = kind === 'morning' || kind === 'evening';
+  const isDone = main ? S.stats.today[kind] : !!localStorage.getItem(`xdone:${kind}:${localDay()}`);
   app.innerHTML = `
   <div class="rhead"><div class="wrap">
-    <div class="row"><h1>${kind === 'morning' ? '🌅 أذكار الصباح' : '🌙 أذكار المساء'}</h1>
-    <div class="seg"><a href="#read-morning" class="${kind === 'morning' ? 'on' : ''}">الصباح</a><a href="#read-evening" class="${kind === 'evening' ? 'on' : ''}">المساء</a></div></div>
-    <div class="bar"><i id="pb"></i></div>
+    <div class="row"><h1>${KINDS[kind].e} ${KINDS[kind].t}</h1>
+    ${main ? `<div class="seg"><a href="#read-morning" class="${kind === 'morning' ? 'on' : ''}">الصباح</a><a href="#read-evening" class="${kind === 'evening' ? 'on' : ''}">المساء</a></div>` : `<a class="seg" href="#home" style="padding:6px 12px;color:#fff;text-decoration:none">رجوع</a>`}</div>
+    <div style="display:flex;align-items:center;gap:10px;margin-top:10px"><div class="bar" style="flex:1;margin-top:0"><i id="pb"></i></div><span id="pc" style="font-size:13px;opacity:.85;white-space:nowrap"></span></div>
   </div></div>
   <div class="wrap" id="list">
     ${isDone ? `<div class="banner" style="background:#e7f4ec;border-color:#bfe0cc;margin-top:12px">✓ قريتها اليوم، الله يتقبّل منك 🤍 فيك تعيدها إذا حابب.</div>` : ''}
@@ -390,8 +606,14 @@ function renderReader(kind) {
       </div>`; }).join('')}
     <div style="padding:8px 0 20px"><button class="btn gold block" id="finish">${isDone ? 'تم ✓' : 'خلّصت الأذكار ✓'}</button></div>
   </div>`;
-  const total = list.reduce((a, d) => a + d.count, 0);
-  const upd = () => { const left = list.reduce((a, d) => a + (prog[d.id] ?? d.count), 0); $('#pb').style.width = ((total - left) / total * 100) + '%'; return left; };
+  // الخط الأصفر: كل ذكر إلو نفس الوزن (الأذكار يلّي بتنقال ١٠٠ مرّة ما عادت تبطّئو)
+  const upd = () => {
+    let left = 0, done = 0, finished = 0;
+    for (const d of list) { const l = prog[d.id] ?? d.count; left += l; done += (d.count - l) / d.count; if (l === 0) finished++; }
+    $('#pb').style.width = (done / list.length * 100) + '%';
+    const pc = $('#pc'); if (pc) pc.textContent = `${finished.toLocaleString('ar-EG')} من ${list.length.toLocaleString('ar-EG')}`;
+    return left;
+  };
   upd();
   app.querySelectorAll('.dk').forEach(el => el.onclick = () => {
     const d = list.find(x => x.id === el.dataset.id); let left = prog[d.id] ?? d.count;
@@ -406,6 +628,13 @@ function renderReader(kind) {
 }
 async function finish(kind) {
   try {
+    if (!(kind === 'morning' || kind === 'evening')) {
+      localStorage.setItem(`xdone:${kind}:${localDay()}`, '1');
+      $('#list').innerHTML = `<div class="card celebrate" style="margin-top:16px"><div class="big">${KINDS[kind].e}</div><h3>الله يتقبّل منك 🤍</h3>
+        <div style="display:flex;gap:8px;justify-content:center;margin-top:14px"><a class="btn" href="#home">الرئيسية</a></div></div>`;
+      $('#pb').style.width = '100%'; scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
     if (!S.stats.today[kind]) {
       try { const r = await api('/complete', { method: 'POST', body: { kind } }); S.stats = r.stats; }
       catch (e) {
@@ -435,26 +664,62 @@ async function renderFriends() {
     <div class="card">
       <div style="font-size:14px;color:var(--muted);margin-bottom:8px">كودك — ابعتو لأصحابك ليضيفوك</div>
       <div class="code"><span class="c">${esc(u.invite_code)}</span><button class="btn sm" id="share">شارك 📤</button></div>
-      <form class="inrow" id="addf"><input class="in" name="code" placeholder="حطّ كود صاحبك" dir="ltr" autocapitalize="characters" required maxlength="10"><button class="btn">أضف</button></form>
+      <form class="inrow" id="addf"><input class="in" name="code" placeholder="كود صاحب أو مجموعة" dir="ltr" autocapitalize="characters" required maxlength="10"><button class="btn">أضف</button></form>
     </div>
-    <h2 class="sec">🏆 مين ملتزم؟</h2>
+    <div class="chips" id="gtabs"></div>
+    <div id="ginfo"></div>
+    <div class="seg2"><button data-sort="streak" class="${S.sort !== 'week' ? 'on' : ''}">🔥 السلسلة</button><button data-sort="week" class="${S.sort === 'week' ? 'on' : ''}">📅 تحدّي هالأسبوع</button></div>
     <div class="card" id="board"><div class="empty">عم نحمّل…</div></div>
     <div style="font-size:12px;color:var(--muted);text-align:center;margin-top:-4px">🟩 الصباح والمسا · 🟢 واحد منهن · ⬜ ولا شي — هالأسبوع (اثنين ← أحد)</div>
   </div>`;
-  $('#share').onclick = async () => {
-    const link = `${SITE_URL}?invite=${u.invite_code}`;
-    const text = `تعا نذكّر بعض بأذكار الصباح والمسا 🤍 نزّل تطبيق ذِكر وضيفني: ${u.invite_code}\n${link}`;
-    if (NATIVE) return NP.Share.share({ title: 'ذِكر', text }).catch(() => {});
-    if (navigator.share) navigator.share({ title: 'ذِكر', text }).catch(() => {}); else { await navigator.clipboard?.writeText(text); toast('انسخ الرابط ✓'); }
+  $('#share').onclick = () => shareText(`تعا نذكّر بعض بأذكار الصباح والمسا 🤍 نزّل تطبيق ذِكر وضيفني: ${u.invite_code}\n${SITE_URL}?invite=${u.invite_code}`);
+  $('#addf').onsubmit = async e => {
+    e.preventDefault(); const code = e.target.code.value.trim().toUpperCase();
+    try {
+      if (/^G[0-9A-F]{5}$/.test(code)) { const g = await api('/groups/join', { method: 'POST', body: { code } }); toast(`فتت على مجموعة «${g.name}» ✓`); S.group = g.id; }
+      else { const r = await api('/friends', { method: 'POST', body: { code } }); toast(`انضاف ${r.friend.name} ✓`); }
+      e.target.reset(); loadGroups();
+    } catch (err) { toast(err.message); }
   };
-  $('#addf').onsubmit = async e => { e.preventDefault(); try { const r = await api('/friends', { method: 'POST', body: { code: e.target.code.value } }); toast(`انضاف ${r.friend.name} ✓`); e.target.reset(); loadBoard(); } catch (err) { toast(err.message); } };
+  app.querySelectorAll('[data-sort]').forEach(b => b.onclick = () => { S.sort = b.dataset.sort; app.querySelectorAll('[data-sort]').forEach(x => x.classList.toggle('on', x === b)); loadBoard(); });
+  loadGroups();
+}
+function shareText(text) {
+  if (NATIVE) return NP.Share.share({ title: 'ذِكر', text }).catch(() => {});
+  if (navigator.share) return navigator.share({ title: 'ذِكر', text }).catch(() => {});
+  navigator.clipboard?.writeText(text).then(() => toast('انسخ ✓'));
+}
+async function loadGroups() {
+  let groups = [];
+  try { groups = await api('/groups'); } catch (e) { console.error(e); }
+  S.groups = groups;
+  if (S.group && !groups.find(g => g.id === S.group)) S.group = null;
+  $('#gtabs').innerHTML = `<button class="chip ${!S.group ? 'on' : ''}" data-g="">👥 كل الأصحاب</button>` +
+    groups.map(g => `<button class="chip ${S.group === g.id ? 'on' : ''}" data-g="${g.id}">${esc(g.name)} <small>(${g.count})</small></button>`).join('') +
+    `<button class="chip add" id="newG">＋ مجموعة</button>`;
+  app.querySelectorAll('#gtabs [data-g]').forEach(b => b.onclick = () => { S.group = b.dataset.g || null; loadGroups(); });
+  $('#newG').onclick = async () => {
+    const name = prompt('اسم المجموعة (مثلاً: العيلة، الشباب، المسجد):'); if (!name) return;
+    try { const g = await api('/groups/create', { method: 'POST', body: { name } }); S.group = g.id; toast('انعملت المجموعة ✓ شارك الكود'); loadGroups(); } catch (e) { toast(e.message); }
+  };
+  const g = groups.find(x => x.id === S.group);
+  $('#ginfo').innerHTML = g ? `<div class="card" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+      <div style="flex:1"><b>${esc(g.name)}</b><div style="font-size:13px;color:var(--muted)">كود المجموعة: <b dir="ltr" style="letter-spacing:2px;color:var(--green)">${esc(g.code)}</b></div></div>
+      <button class="btn sm" id="gShare">دعوة 📤</button><button class="btn sm ghost" id="gLeave">طلاع</button></div>` : '';
+  if (g) {
+    $('#gShare').onclick = () => shareText(`انضمّ لمجموعتنا «${g.name}» بتطبيق ذِكر 🤍 ونذكّر بعض بالأذكار\nحطّ هالكود بصفحة الأصحاب: ${g.code}\n${SITE_URL}`);
+    $('#gLeave').onclick = async () => { if (!confirm(`أكيد بدّك تطلع من «${g.name}»؟`)) return; await api(`/groups/${g.id}/leave`, { method: 'POST' }); S.group = null; loadGroups(); };
+  }
   loadBoard();
 }
+const weekCount = p => weekMonSun(p.week).reduce((a, d) => a + (d.morning ? 1 : 0) + (d.evening ? 1 : 0), 0);
 async function loadBoard() {
-  const { people } = await api('/dashboard');
+  const { people } = S.group ? await api(`/groups/${S.group}`) : await api('/dashboard');
   const medals = ['🥇', '🥈', '🥉'];
-  if (people.length === 1) { $('#board').innerHTML = boardRow(people[0], 0, medals) + `<div class="empty">لسّا ما ضفت حدا 🙂<br>شارك كودك مع أصحابك وأهلك لتشوفوا مين ملتزم وتذكّروا بعض.</div>`; }
-  else $('#board').innerHTML = people.map((p, i) => boardRow(p, i, medals)).join('');
+  if (S.sort === 'week') people.sort((a, b) => weekCount(b) - weekCount(a) || b.streak - a.streak);
+  const champ = people.length > 1 && weekCount(people.reduce((a, b) => weekCount(b) > weekCount(a) ? b : a)) > 0 ? people.reduce((a, b) => weekCount(b) > weekCount(a) ? b : a).id : null;
+  if (people.length === 1) { $('#board').innerHTML = boardRow(people[0], 0, medals, champ) + `<div class="empty">لسّا ما ${S.group ? 'انضمّ حدا للمجموعة' : 'ضفت حدا'} 🙂<br>شارك الكود لتشوفوا مين ملتزم وتذكّروا بعض.</div>`; }
+  else $('#board').innerHTML = people.map((p, i) => boardRow(p, i, medals, champ)).join('');
   app.querySelectorAll('[data-nudge]').forEach(b => b.onclick = async () => {
     b.disabled = true;
     try { const r = await api(`/friends/${b.dataset.nudge}/nudge`, { method: 'POST', body: {} }); toast(r.delivered ? 'وصلو التذكير 💌' : 'انبعت — بس صاحبك ما مفعّل الإشعارات'); }
@@ -462,17 +727,19 @@ async function loadBoard() {
   });
   app.querySelectorAll('[data-del]').forEach(b => b.onclick = async () => { if (!confirm('أكيد بدك تشيلو من أصحابك؟')) return; await api(`/friends/${b.dataset.del}`, { method: 'DELETE' }); loadBoard(); });
 }
-function boardRow(p, i, medals) {
+function boardRow(p, i, medals, champ) {
   const pending = !p.today.morning || !p.today.evening;
+  const wk = weekCount(p), bdg = myBadges(p).slice(-3).map(b => b.e).join('');
+  const showMedal = S.sort === 'week' ? wk > 0 : p.streak > 0;
   return `<div class="p">
-    <div class="av">${esc(p.name.trim()[0] || '؟')}${medals[i] && p.streak > 0 ? `<span class="rank">${medals[i]}</span>` : ''}</div>
+    <div class="av">${esc(p.name.trim()[0] || '؟')}${medals[i] && showMedal ? `<span class="rank">${medals[i]}</span>` : ''}</div>
     <div class="info">
-      <div class="nm">${esc(p.name)} ${p.me ? '<small>(إنت)</small>' : ''}</div>
-      <div class="meta"><span>🔥 ${p.streak} يوم</span><span>📈 ${p.pct30}%</span><span>🏅 أطول: ${p.best}</span></div>
+      <div class="nm">${esc(p.name)} ${p.me ? '<small>(إنت)</small>' : ''} ${champ === p.id ? '<span class="champ">🏆 بطل الأسبوع</span>' : ''}</div>
+      <div class="meta"><span>🔥 ${p.streak} يوم</span><span>📅 ${wk.toLocaleString('ar-EG')}/١٤</span><span>📈 ${p.pct30}%</span>${bdg ? `<span>${bdg}</span>` : ''}</div>
       <div class="today"><span class="pill ${p.today.morning ? 'y' : 'n'}">☀️ ${p.today.morning ? 'قرا' : 'لسّا'}</span><span class="pill ${p.today.evening ? 'y' : 'n'}">🌙 ${p.today.evening ? 'قرا' : 'لسّا'}</span></div>
       ${weekHtml(p.week)}
     </div>
-    ${p.me ? '' : `<div style="display:flex;flex-direction:column;gap:6px">${pending ? `<button class="btn sm gold" data-nudge="${p.id}">ذكّرو 💌</button>` : `<span style="font-size:22px;text-align:center">🌟</span>`}<button class="btn sm ghost" style="padding:4px 8px;font-size:12px" data-del="${p.id}">شيل</button></div>`}
+    ${p.me ? '' : `<div style="display:flex;flex-direction:column;gap:6px">${pending ? `<button class="btn sm gold" data-nudge="${p.id}">ذكّرو 💌</button>` : `<span style="font-size:22px;text-align:center">🌟</span>`}${S.group ? '' : `<button class="btn sm ghost" style="padding:4px 8px;font-size:12px" data-del="${p.id}">شيل</button>`}</div>`}
   </div>`;
 }
 
@@ -505,6 +772,27 @@ async function renderSettings() {
       <div id="alarmWarn"></div>
       <button class="btn ghost block" id="alarmTest" style="margin-top:12px">جرّب المنبّه (بيرنّ بعد ١٠ ثواني)</button>
     </div>` : ''}
+    <h2 class="sec">🔔 تذكيرات إضافية</h2>
+    <div class="card">
+      <div class="sw"><div><b>⏳ قبل الصلاة</b><div style="font-size:13px;color:var(--muted)">إشعار قبل الأذان</div></div><select class="in" id="pBefore" style="width:auto">${[0, 5, 10, 15, 20, 30].map(m => `<option value="${m}" ${P().before == m ? 'selected' : ''}>${m ? m.toLocaleString('ar-EG') + ' د' : 'لا'}</option>`).join('')}</select></div>
+      <div class="sw"><div><b>🕌 أذكار بعد الصلاة</b><div style="font-size:13px;color:var(--muted)">تذكير بعد كل صلاة بربع ساعة</div></div><input type="checkbox" class="tg" id="pAfter" ${P().after_prayer ? 'checked' : ''}></div>
+      <div class="sw"><div><b>😴 أذكار النوم</b><div style="font-size:13px;color:var(--muted)">كل ليلة بالوقت يلّي بتختارو</div></div><div style="display:flex;gap:8px;align-items:center"><input type="time" class="in" id="pSleepT" value="${esc(P().sleep || '22:30')}" style="width:auto;padding:8px" ${P().sleep ? '' : 'disabled'}><input type="checkbox" class="tg" id="pSleep" ${P().sleep ? 'checked' : ''}></div></div>
+      <div class="sw"><div><b>📖 يوم الجمعة</b><div style="font-size:13px;color:var(--muted)">الكهف، الصلاة على النبي ﷺ، ساعة الاستجابة</div></div><input type="checkbox" class="tg" id="pFri" ${P().friday ? 'checked' : ''}></div>
+      <div class="sw"><div><b>🌙 صيام السنّة</b><div style="font-size:13px;color:var(--muted)">الليلة يلّي قبل الاثنين والخميس والأيام البيض</div></div><input type="checkbox" class="tg" id="pFast" ${P().fasting ? 'checked' : ''}></div>
+    </div>
+    <h2 class="sec">🕐 تعديل المواقيت</h2>
+    <div class="card">
+      <div style="font-size:13px;color:var(--muted);margin-bottom:6px">إذا المواقيت مختلفة شوي عن مسجد منطقتك، زيد أو نقّص دقايق لكل صلاة:</div>
+      ${PRAYERS5.map(([k, n]) => `<div class="sw"><b>${n}</b><div class="stepper"><button data-adj="${k}" data-d="-1">−</button><span id="adj-${k}">${(+P().adj[k] || 0).toLocaleString('ar-EG')}</span><button data-adj="${k}" data-d="1">+</button></div></div>`).join('')}
+    </div>
+    <h2 class="sec">🎨 الشكل</h2>
+    <div class="card">
+      <div class="sw"><b>الوضع</b><select class="in" id="lTheme" style="width:auto">${[['auto', 'تلقائي (متل التلفون)'], ['light', 'فاتح ☀️'], ['dark', 'ليلي 🌙']].map(([v, t]) => `<option value="${v}" ${(localStorage.getItem('theme') || 'auto') === v ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
+      <div class="sw"><b>حجم خط الأذكار</b><div class="stepper"><button id="fsM">ا−</button><span id="fsV">${(+localStorage.getItem('fs') || 21).toLocaleString('ar-EG')}</span><button id="fsP">ا+</button></div></div>
+      <div class="dk" style="cursor:default;margin:8px 0 0"><div class="tx">سبحان الله وبحمده، سبحان الله العظيم</div></div>
+    </div>
+    <h2 class="sec">🔑 كلمة السر</h2>
+    <div class="card"><form class="inrow" id="pwF" style="margin-top:0"><input class="in" name="pw" type="password" placeholder="كلمة سر جديدة" minlength="6" required dir="ltr" autocomplete="new-password"><button class="btn">غيّر</button></form></div>
     <h2 class="sec">${NATIVE ? '📅 الإشعارات الجاية' : '📬 آخر الإشعارات يلّي وصلت عهالتلفون'}</h2>
     <div class="card" id="inbox"><div class="empty">عم نحمّل…</div></div>
     <button class="btn ghost block" id="sOut" style="margin-bottom:20px">تسجيل خروج</button>
@@ -537,6 +825,28 @@ async function renderSettings() {
     catch (e) { toast('ما زبط: ' + (e.message || e)); }
   };
   $('#sOut').onclick = logout;
+  // --- التذكيرات الإضافية ---
+  const sp = async (patch, msg = 'انحفظ ✓') => { try { await savePrefs(patch); toast(msg); if (NATIVE) renderInbox(); } catch (e) { toast(e.message); } };
+  $('#pBefore').onchange = e => sp({ before: +e.target.value });
+  $('#pAfter').onchange = e => sp({ after_prayer: e.target.checked });
+  $('#pFri').onchange = e => sp({ friday: e.target.checked });
+  $('#pFast').onchange = e => sp({ fasting: e.target.checked });
+  $('#pSleep').onchange = e => { $('#pSleepT').disabled = !e.target.checked; sp({ sleep: e.target.checked ? $('#pSleepT').value || '22:30' : null }); };
+  $('#pSleepT').onchange = e => { if ($('#pSleep').checked) sp({ sleep: e.target.value }); };
+  // --- تعديل المواقيت ---
+  let adjTimer;
+  app.querySelectorAll('[data-adj]').forEach(b => b.onclick = () => {
+    const adj = { ...P().adj }, k = b.dataset.adj;
+    adj[k] = Math.max(-30, Math.min(30, (+adj[k] || 0) + +b.dataset.d));
+    S.user.prefs = { ...P(), adj }; $('#adj-' + k).textContent = adj[k].toLocaleString('ar-EG');
+    clearTimeout(adjTimer); adjTimer = setTimeout(() => sp({ adj }, 'تعدّلت المواقيت ✓'), 700);
+  });
+  // --- الشكل ---
+  $('#lTheme').onchange = e => { localStorage.setItem('theme', e.target.value); applyLook(); };
+  const fs = d => { const v = Math.max(15, Math.min(32, (+localStorage.getItem('fs') || 21) + d)); localStorage.setItem('fs', v); $('#fsV').textContent = v.toLocaleString('ar-EG'); applyLook(); };
+  $('#fsM').onclick = () => fs(-1); $('#fsP').onclick = () => fs(1);
+  // --- كلمة السر ---
+  $('#pwF').onsubmit = async e => { e.preventDefault(); const r = await sb.auth.updateUser({ password: e.target.pw.value }); if (r.error) return toast(authMsg(r.error)); e.target.reset(); toast('تغيّرت كلمة السر ✓'); };
   if (NATIVE) {
     app.querySelectorAll('[data-alarm]').forEach(el => el.onchange = async () => {
       const ap = alarmPrefs(); ap[el.dataset.alarm] = el.checked; localStorage.setItem('alarms', JSON.stringify(ap));
@@ -600,10 +910,14 @@ async function route() {
   window.__booted = true;
   const h = location.hash.slice(1) || 'home';
   const tab = h.startsWith('read') ? 'read' : h;
+  if (h !== 'qibla' && S.qh) { removeEventListener('deviceorientationabsolute', S.qh); removeEventListener('deviceorientation', S.qh); S.qh = null; }
   document.querySelectorAll('#nav a').forEach(a => a.classList.toggle('on', a.dataset.tab === tab));
   clearInterval(S.timer); scrollTo(0, 0);
   try {
-    if (h === 'read-morning' || h === 'read-evening') return renderReader(h.slice(5));
+    if (S.recovery) return renderRecovery();
+    if (h.startsWith('read-') && KINDS[h.slice(5)]) return renderReader(h.slice(5));
+    if (h === 'tasbih') return renderTasbih();
+    if (h === 'qibla') return renderQibla();
     if ((h === 'friends' || h === 'settings') && !navigator.onLine) return renderNeedNet(h === 'friends' ? '🤝 الأصحاب' : '⚙️ الإعدادات');
     if (h === 'friends') return await renderFriends();
     if (h === 'settings') return await renderSettings();
@@ -648,7 +962,11 @@ async function boot() {
     $('#nav').classList.remove('hidden');
     if (location.search) history.replaceState(null, '', location.pathname + (location.hash || '#home'));
     route();
+    checkUpdate();
   } catch (e) { window.__booted = true; app.innerHTML = `<div class="auth"><div class="wrap"><div class="card empty">📶 ${esc(e.message)}<br><br><button class="btn" onclick="location.reload()">جرّب مرّة تانية</button> <button class="btn ghost" id="lo">خروج</button></div></div></div>`; const lo = $('#lo'); if (lo) lo.onclick = logout; }
 }
-sb.auth.onAuthStateChange((ev, session) => { if (session) { S.token = session.access_token; S.uid = session.user.id; } });
+sb.auth.onAuthStateChange((ev, session) => {
+  if (session) { S.token = session.access_token; S.uid = session.user.id; }
+  if (ev === 'PASSWORD_RECOVERY') { S.recovery = true; setTimeout(renderRecovery, 0); }
+});
 boot();
