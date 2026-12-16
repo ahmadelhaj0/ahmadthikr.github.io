@@ -1,0 +1,30 @@
+# محرّك التسميع الدقيق: whisper.cpp (بينجاب لحالو بالـ GitHub Actions لهون: cpp/whisper.cpp)
+cmake_minimum_required(VERSION 3.22.1)
+project(thikrwhisper C CXX)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+
+set(WHISPER_DIR ${CMAKE_CURRENT_SOURCE_DIR}/whisper.cpp)
+if (NOT EXISTS ${WHISPER_DIR}/CMakeLists.txt)
+    message(FATAL_ERROR "whisper.cpp مش موجود بـ ${WHISPER_DIR}")
+endif()
+
+if (ANDROID_ABI STREQUAL "armeabi-v7a")
+    set(CMAKE_C_FLAGS   "${CMAKE_C_FLAGS} -mfpu=neon-vfpv4")
+    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -mfpu=neon-vfpv4")
+endif()
+
+set(BUILD_SHARED_LIBS      OFF CACHE BOOL "" FORCE)
+set(GGML_NATIVE            OFF CACHE BOOL "" FORCE)
+set(GGML_OPENMP            OFF CACHE BOOL "" FORCE)
+set(WHISPER_BUILD_TESTS    OFF CACHE BOOL "" FORCE)
+set(WHISPER_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(WHISPER_BUILD_SERVER   OFF CACHE BOOL "" FORCE)
+set(WHISPER_ALL_WARNINGS   OFF CACHE BOOL "" FORCE)
+
+add_subdirectory(${WHISPER_DIR} whisper_build EXCLUDE_FROM_ALL)
+
+add_library(thikrwhisper SHARED thikr_whisper.cpp)
+target_compile_options(thikrwhisper PRIVATE -O3)
+find_library(LOG_LIB log)
+target_link_libraries(thikrwhisper PRIVATE whisper ${LOG_LIB})
