@@ -121,11 +121,19 @@ function qaStop() { QA.on = false; try { QA.audio && QA.audio.pause(); } catch {
 // ---------- التسميع ----------
 // منحوّل الكلمة لشكل بسيط: بلا تشكيل ولا علامات وقف، والهمزات والتاء المربوطة موحّدة
 function qNorm(w, keepDaggerAlef) {
-  let s = w.replace(/ٰ/g, keepDaggerAlef ? 'ا' : '');
+  let s = w;
+  if (keepDaggerAlef) {
+    // الرسم العثماني ← النطق: الصلوٰة = الصلاة، علىٰ = علا، إبرٰهـۧم = إبراهيم
+    s = s.replace(/[وى][\u064B-\u065F\u06D6-\u06ED]*\u0670/g, 'ا').replace(/\u06E7/g, 'ي');
+  }
+  s = s.replace(/\u0670/g, keepDaggerAlef ? 'ا' : '');
   s = s.replace(/[ؐ-ًؚ-ٟۖ-ۭـ]/g, '');
   s = s.replace(/[ٱأإآ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه').replace(/ؤ/g, 'و').replace(/ئ/g, 'ي').replace(/ء/g, '');
-  return s.replace(/[^ء-ي]/g, '');
+  // المدّ: الحرف الممدود بيطلع مكرّر (الرحيييم) — منخلّيه حرف واحد
+  return s.replace(/[^ء-ي]/g, '').replace(/(.)\1+/g, '$1');
 }
+// للمقارنة المرنة: بلا ألفات المدّ، والألف المقصورة بالآخر (سجى = سجا)
+const noAlef = s => s.replace(/ا/g, '').replace(/ي$/, '');
 function lev(a, b) {
   if (a === b) return 0; const m = a.length, n = b.length; if (!m) return n; if (!n) return m;
   let prev = Array.from({ length: n + 1 }, (_, j) => j);
@@ -133,25 +141,59 @@ function lev(a, b) {
   return prev[n];
 }
 const qSim = (a, b) => (!a || !b) ? 0 : 1 - lev(a, b) / Math.max(a.length, b.length);
-// منقارن الكلام المسموع بالكلمات المطلوبة بالترتيب
-function qAlign(expected, heardText) {
+// الكلمة صحّ؟ لازم تكون نفسها بالحرف. الفرق الوحيد المسموح هو الألف
+// (لأنّو الرسم العثماني والإملاء العادي بيختلفو فيها: ذلك = ذالك، السموات = السماوات).
+// يعني «يعلمون» ≠ «تعلمون»، و«قالوا» ≠ «قال».
+function qSame(e, h) {
+  const x = noAlef(e), y = noAlef(h);
+  if (x === y) return true;
+  return false;
+}
+// منقارن الكلام المسموع بالكلمات المطلوبة بالترتيب.
+// tentative: آخر كلمة لسّا عم تنلفظ (نتيجة جزئية) — ما منحكم عليها غلط.
+function qAlign(expected, heardText, tentative, final) {
   const H = heardText.split(/\s+/).map(w => qNorm(w, true)).filter(Boolean);
   const st = expected.map(() => 'todo'), said = []; let i = 0;
-  const sim = (k, h) => Math.max(qSim(expected[k].a, h), qSim(expected[k].b, h));
-  for (const h of H) {
-    if (i >= expected.length) break;
-    let found = -1;
-    // الكلمات القصيرة لازم تكون أدقّ (ملك ≠ ملوك)
-    const need = k => { const L = Math.max(expected[k].b.length, h.length); return L <= 3 ? 1 : L <= 5 ? 0.8 : 0.7; };
-    for (let j = i; j < Math.min(expected.length, i + 4); j++) if (sim(j, h) >= need(j)) { found = j; break; }
-    if (found >= 0) { for (let k = i; k < found; k++) st[k] = 'miss'; st[found] = 'ok'; i = found + 1; }
-    else if (sim(i, h) >= 0.4) { st[i] = 'bad'; said[i] = h; i++; }
+  const sim1 = (k, h) => { const e = expected[k]; return Math.max(qSim(e.a, h), qSim(e.b, h), qSim(noAlef(e.b), noAlef(h))); };
+  const okAt = (k, h) => k < expected.length && (qSame(expected[k].a, h) || qSame(expected[k].b, h));
+  for (let x = 0; x < H.length && i < expected.length; x++) {
+    const h = H[x], last = x === H.length - 1;
+    let found = -1, used = 1, span = 1;
+    const end = Math.min(expected.length, i + 4);
+    for (let j = i; j < end && found < 0; j++) if (okAt(j, h)) found = j;
+    // الكلمة انقسمت لكلمتين بالسمع (بسبب المدّ أو الوقف)
+    if (found < 0 && x + 1 < H.length) for (let j = i; j < end && found < 0; j++) if (okAt(j, h + H[x + 1])) { found = j; used = 2; }
+    // كلمتين لزقو ببعض بالسمع
+    if (found < 0) for (let j = i; j + 1 < end && found < 0; j++) {
+      if (qSame(expected[j].a + expected[j + 1].a, h) || qSame(expected[j].b + expected[j + 1].b, h)) { found = j; span = 2; }
+    }
+    // إذا قفز لقدّام (يعني في كلمات ناقصة)، لازم الكلمة اللي بعدها تأكّد —
+    // ممكن تكون كلمة من حدا عم يحكي حدّك وصدفة بتشبه كلمة جايي
+    if (found > i && found + span < expected.length) {
+      const nx = x + used;
+      if (nx < H.length) { if (!okAt(found + span, H[nx]) && !(nx + 1 < H.length && okAt(found + span, H[nx] + H[nx + 1]))) found = -2; }
+      else if (!final) break;                          // لسّا ما منعرف، منستنّى
+    }
+    if (found === -2) continue;                        // حكي من برّا: منتجاهلو
+    if (found >= 0) {
+      for (let k = i; k < found; k++) st[k] = 'miss';
+      for (let k = found; k < found + span; k++) st[k] = 'ok';
+      i = found + span; x += used - 1;
+    } else if (last && tentative) break;          // لسّا عم يلفظها
+    else if (sim1(i, h) >= 0.4) {
+      // كلمة غلط، ولّا حكي من حدا تاني؟ منشوف الكلمة اللي بعدها:
+      const nx = H[x + 1];
+      if (nx === undefined) { if (!final) break; st[i] = 'bad'; said[i] = h; i++; }
+      else if (okAt(i, nx)) continue;                  // بعدها قريت نفس الكلمة صحّ: هيدي كانت حكي من برّا
+      else { st[i] = 'bad'; said[i] = h; i++; }
+    }
   }
   return { st, pos: i, said };
 }
 
 const TS = { on: false, rec: null, base: '', partial: '', words: [], hide: false, sn: 0, from: 1 };
 async function renderTasmee3(sn, from) {
+  if (TS.on) tsStop();
   const Q = await loadQuran();
   if (!sn) { // اختيار السورة
     const last = qGet('last', null);
@@ -170,7 +212,7 @@ async function renderTasmee3(sn, from) {
   const words = [];
   for (let a = from; a <= Math.min(s.v.length, from + 29); a++)
     s.v[a - 1].split(/\s+/).forEach(w => { const a1 = qNorm(w, false), b1 = qNorm(w, true); if (a1 || b1) words.push({ w, a: a1, b: b1, ayah: a }); });
-  Object.assign(TS, { words, sn, from, base: '', partial: '', hide: qGet('tsHide', false) });
+  Object.assign(TS, { words, sn, from, base: '', partial: '', done: false, summed: false, lastPos: -1, hide: qGet('tsHide', false) });
   app.innerHTML = `<div class="rhead"><div class="wrap"><div class="row"><h1>🎤 ${esc(s.n)} — من آية ${arNum(from)}</h1><a class="seg" href="#tasmee3" style="padding:6px 12px;color:#fff;text-decoration:none">رجوع</a></div>
     <div style="display:flex;align-items:center;gap:10px;margin-top:10px"><div class="bar" style="flex:1;margin-top:0"><i id="tsBar"></i></div><span id="tsCnt" style="font-size:13px;white-space:nowrap"></span></div></div></div>
   <div class="wrap">
@@ -183,17 +225,29 @@ async function renderTasmee3(sn, from) {
       <button class="mic" id="tsMic">🎤</button>
       <button class="btn ghost sm" id="tsSkip">تخطّي كلمة</button>
     </div>
+    <div style="text-align:center;margin-top:-18px;padding-bottom:24px"><button class="linkbtn" id="tsDone">خلصت؟ فرجيني غلطاتي</button>
+    </div>
   </div>`;
   $('#tsHide').onchange = e => { TS.hide = e.target.checked; qSet('tsHide', TS.hide); tsPaint(); };
   $('#tsMic').onclick = () => TS.on ? tsStop() : tsStart();
-  $('#tsReset').onclick = () => { tsStop(); TS.base = ''; TS.partial = ''; TS.seen = new Set(); $('#tsFix').innerHTML = ''; tsPaint(); };
+  $('#tsReset').onclick = () => { tsStop(); TS.base = ''; TS.partial = ''; TS.done = false; TS.summed = false; TS.lastPos = -1; TS.seen = new Set(); $('#tsFix').innerHTML = ''; tsPaint(); };
+  $('#tsDone').onclick = () => { tsStop(); TS.done = true; tsPaint(); };
   TS.seen = new Set();
   // كبسة على كلمة حمرا: بيفرجيك الصحّ وبيسمّعك الآية
   $('#tsText').onclick = e => { const w = e.target.closest('.w-miss,.w-bad'); if (w) tsShowFix(+w.dataset.k, true); };
-  $('#tsSkip').onclick = () => { TS.base += ' ' + TS.words[Math.min(TS.words.length - 1, tsResult().pos)].b; tsPaint(); };
+  $('#tsSkip').onclick = () => { if (TS.partial) { TS.base += ' ' + TS.partial; TS.partial = ''; } const r = qAlign(TS.words, TS.base.trim(), false, true); TS.base += ' ' + TS.words[Math.min(TS.words.length - 1, r.pos)].b; tsPaint(); };
   tsPaint();
 }
-function tsResult() { return qAlign(TS.words, (TS.base + ' ' + TS.partial).trim()); }
+function tsResult() {
+  const r = qAlign(TS.words, (TS.base + ' ' + TS.partial).trim(), !!TS.partial, !!TS.done);
+  // الغلطة ما منعتبرها إلّا إذا كمّلت بعدها صحّ، أو خلّصت التسميع — هيك ما منظلمك وانت بعدك عم تقرا
+  if (!TS.done) {
+    let lastOk = -1; r.st.forEach((x, k) => { if (x === 'ok') lastOk = k; });
+    r.st = r.st.map((x, k) => (x === 'miss' || x === 'bad') && k > lastOk ? 'todo' : x);
+    r.pos = lastOk + 1;
+  }
+  return r;
+}
 function tsPaint() {
   const box = $('#tsText'); if (!box) return;
   const { st, pos, said } = tsResult(); TS.said = said;
@@ -212,32 +266,29 @@ function tsPaint() {
   const ok = st.filter(x => x === 'ok').length, err = st.filter(x => x === 'miss' || x === 'bad').length;
   $('#tsBar').style.width = (pos / TS.words.length * 100) + '%';
   $('#tsCnt').textContent = `✓ ${arNum(ok)}  ✗ ${arNum(err)}`;
-  if (pos >= TS.words.length && TS.on) { tsStop(); tsSummary(st); }
-  const nx = box.querySelector('.w-next'); if (nx && TS.on) nx.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  if (pos >= TS.words.length && TS.on) { tsStop(); TS.done = true; return tsPaint(); }
+  if (TS.done && !TS.summed) { TS.summed = true; tsSummary(st); }
+  const nx = box.querySelector('.w-next'); if (nx && TS.on && TS.lastPos !== pos) { TS.lastPos = pos; nx.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
 }
 async function tsStart() {
   TS.on = true; $('#tsMic')?.classList.add('on'); $('#tsHeard').textContent = '🎙️ عم نسمعك… اقرا';
   if (NATIVE) {
-    const SR = TS.rec || (TS.rec = Capacitor.registerPlugin('SpeechRecognition'));
-    try {
-      const perm = await SR.requestPermissions();
-      if (perm.speechRecognition !== 'granted') throw new Error('لازم تسمح بالميكروفون');
-      const { available } = await SR.available();
-      if (!available) throw new Error('التعرّف عالصوت مش متوفّر عهالتلفون (بدّو تطبيق Google)');
-      if (!TS.lis) {
-        TS.lis = true;
-        SR.addListener('partialResults', d => { TS.partial = (d.matches && d.matches[0]) || ''; $('#tsHeard').textContent = '🎙️ ' + TS.partial; tsPaint(); });
-        SR.addListener('listeningState', d => { if (d.status === 'stopped') { if (TS.partial) { TS.base += ' ' + TS.partial; TS.partial = ''; } if (TS.on) setTimeout(() => TS.on && SR.start({ language: 'ar-SA', partialResults: true, popup: false }).catch(() => {}), 250); } });
-      }
-      await SR.start({ language: 'ar-SA', partialResults: true, popup: false });
-    } catch (e) { toast(e.message || 'ما زبط الميكروفون'); tsStop(); }
+    const T = TS.rec || (TS.rec = Capacitor.registerPlugin('Tasmee3'));
+    if (!TS.lis) {
+      TS.lis = true;
+      T.addListener('partial', d => { if (!TS.on) return; TS.partial = d.text || ''; $('#tsHeard') && ($('#tsHeard').textContent = '🎙️ ' + TS.partial); tsPaint(); });
+      T.addListener('final', d => { if (!TS.on) return; if (d.text) TS.base += ' ' + d.text; TS.partial = ''; tsPaint(); });
+      T.addListener('error', d => { toast(d.message || 'ما زبط الميكروفون'); });
+      T.addListener('state', d => { if (d.status === 'stopped' && TS.on) tsStop(); });
+    }
+    try { await T.start(); } catch (e) { toast(e.message || 'ما زبط الميكروفون'); tsStop(); }
     return;
   }
   const C = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!C) { toast('متصفحك ما بيدعم التسميع — جرّب Chrome أو تطبيق الأندرويد'); return tsStop(); }
   const r = new C(); TS.rec = r;
   r.lang = 'ar-SA'; r.continuous = true; r.interimResults = true;
-  r.onresult = ev => {
+  r.onresult = ev => { if (!TS.on) return;
     let fin = '', part = '';
     for (let k = ev.resultIndex; k < ev.results.length; k++) (ev.results[k].isFinal ? (fin += ' ' + ev.results[k][0].transcript) : (part += ' ' + ev.results[k][0].transcript));
     if (fin) TS.base += ' ' + fin; TS.partial = part;
@@ -250,7 +301,7 @@ async function tsStart() {
 function tsStop() {
   TS.on = false; $('#tsMic')?.classList.remove('on');
   if ($('#tsHeard')) $('#tsHeard').textContent = '';
-  try { NATIVE ? TS.rec && TS.rec.stop() : TS.rec && TS.rec.stop(); } catch {}
+  try { const p = TS.rec && TS.rec.stop(); p && p.catch && p.catch(() => {}); } catch {}
   if (TS.partial) { TS.base += ' ' + TS.partial; TS.partial = ''; }
 }
 
