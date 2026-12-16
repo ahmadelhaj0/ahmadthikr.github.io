@@ -403,6 +403,7 @@ async function renderHome() {
     </div>
     <h2 class="sec">أذكار وأدوات</h2>
     <div class="tools">
+      <a href="#quran"><b>📖</b><span>القرآن</span></a>
       <a href="#read-prayer"><b>🕌</b><span>بعد الصلاة</span></a>
       <a href="#read-sleep"><b>😴</b><span>النوم</span></a>
       <a href="#read-wake"><b>☀️</b><span>الاستيقاظ</span></a>
@@ -909,7 +910,10 @@ async function route() {
   if (!S.user) return;
   window.__booted = true;
   const h = location.hash.slice(1) || 'home';
-  const tab = h.startsWith('read') ? 'read' : h;
+  const tab = h.startsWith('read') ? 'read' : (h.startsWith('quran') || h.startsWith('tasmee3')) ? 'quran' : h;
+  if (S.qio) { S.qio.disconnect(); S.qio = null; }
+  if (!h.startsWith('tasmee3') && typeof TS !== 'undefined' && TS.on) tsStop();
+  S.qsn = 0;
   if (h !== 'qibla' && S.qh) { removeEventListener('deviceorientationabsolute', S.qh); removeEventListener('deviceorientation', S.qh); S.qh = null; }
   document.querySelectorAll('#nav a').forEach(a => a.classList.toggle('on', a.dataset.tab === tab));
   clearInterval(S.timer); scrollTo(0, 0);
@@ -917,6 +921,10 @@ async function route() {
     if (S.recovery) return renderRecovery();
     if (h.startsWith('read-') && KINDS[h.slice(5)]) return renderReader(h.slice(5));
     if (h === 'tasbih') return renderTasbih();
+    let qm;
+    if (h === 'quran') return await renderQuran();
+    if ((qm = h.match(/^quran-(\d+)(?:-(\d+))?$/))) return await renderSurah(+qm[1], +(qm[2] || 1));
+    if ((qm = h.match(/^tasmee3(?:-(\d+)-(\d+))?$/))) return await renderTasmee3(qm[1] ? +qm[1] : 0, +(qm[2] || 1));
     if (h === 'qibla') return renderQibla();
     if ((h === 'friends' || h === 'settings') && !navigator.onLine) return renderNeedNet(h === 'friends' ? '🤝 الأصحاب' : '⚙️ الإعدادات');
     if (h === 'friends') return await renderFriends();

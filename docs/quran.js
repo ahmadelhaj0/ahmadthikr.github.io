@@ -1,0 +1,249 @@
+// ============ القرآن الكريم: قراءة، علامة، تلاوة بالصوت، وتسميع ============
+// النصّ: الرسم العثماني من موسوعة القرآن الكريم (quranenc.com) عبر حزمة quran-json — ما في ولا حرف مكتوب باليد.
+let QURAN = null;
+async function loadQuran() {
+  if (QURAN) return QURAN;
+  const r = await fetch('quran/quran.json');
+  if (!r.ok) throw new Error('ما قدرنا نحمّل المصحف');
+  QURAN = await r.json();
+  QURAN.offsets = []; let n = 0;
+  for (const s of QURAN) { QURAN.offsets.push(n); n += s.v.length; }
+  return QURAN;
+}
+const arNum = n => Number(n).toLocaleString('ar-EG');
+const RECITERS = [
+  { id: 'ar.alafasy', br: 128, n: 'مشاري العفاسي' },
+  { id: 'ar.husary', br: 128, n: 'محمود خليل الحصري' },
+  { id: 'ar.minshawi', br: 128, n: 'محمد صدّيق المنشاوي' },
+  { id: 'ar.abdulbasit', br: 192, n: 'عبد الباسط عبد الصمد' },
+];
+const qGet = (k, d) => { try { return JSON.parse(localStorage.getItem('q:' + k)) ?? d; } catch { return d; } };
+const qSet = (k, v) => localStorage.setItem('q:' + k, JSON.stringify(v));
+
+// ---------- لائحة السور ----------
+async function renderQuran() {
+  app.innerHTML = `<div class="hero" style="padding-bottom:56px"><div class="wrap"><h1>📖 القرآن الكريم</h1><div class="sub">قراءة · استماع · تسميع</div></div></div>
+  <div class="wrap pull"><div class="card empty">عم نحمّل المصحف…</div></div>`;
+  let Q; try { Q = await loadQuran(); } catch (e) { app.querySelector('.pull').innerHTML = `<div class="card empty">${esc(e.message)}</div>`; return; }
+  const last = qGet('last', null), mark = qGet('mark', null);
+  const cont = (x, label, ic) => x ? `<a class="qcont" href="#quran-${x.s}-${x.a}"><b>${ic}</b><div><div style="font-weight:800">${label}</div><div style="font-size:13px;color:var(--muted)">سورة ${esc(Q[x.s - 1].n)} — آية ${arNum(x.a)}</div></div></a>` : '';
+  app.querySelector('.pull').innerHTML = `
+    ${cont(last, 'كمّل من وين وقفت', '📍')}${cont(mark, 'العلامة', '🔖')}
+    <a class="qcont" href="#tasmee3"><b>🎤</b><div><div style="font-weight:800">سمّع حفظك</div><div style="font-size:13px;color:var(--muted)">اقرا بصوتك والتطبيق بيقلّك وين غلطت</div></div></a>
+    <input class="in" id="qSearch" placeholder="🔎 دوّر على سورة (اسم أو رقم)" style="margin:6px 0 12px">
+    <div class="card" id="qList" style="padding:6px 12px"></div>`;
+  const list = q => Q.map((s, i) => ({ s, i })).filter(({ s, i }) => !q || s.n.includes(q) || String(i + 1) === q || arNum(i + 1) === q)
+    .map(({ s, i }) => `<a class="qrow" href="#quran-${i + 1}"><span class="qn">${arNum(i + 1)}</span><span class="qname">${esc(s.n)}</span><span class="qmeta">${s.t === 'م' ? 'مكّية' : 'مدنيّة'} · ${arNum(s.v.length)} آية</span></a>`).join('') || '<div class="empty">ما في سورة بهالاسم</div>';
+  $('#qList').innerHTML = list('');
+  $('#qSearch').oninput = e => { $('#qList').innerHTML = list(e.target.value.trim().replace(/^سورة\s*/, '')); };
+}
+
+// ---------- قراءة سورة ----------
+async function renderSurah(sn, startAyah) {
+  const Q = await loadQuran(); const s = Q[sn - 1]; if (!s) { location.hash = '#quran'; return; }
+  const mark = qGet('mark', null);
+  S.qsn = sn;
+  app.innerHTML = `
+  <div class="rhead"><div class="wrap"><div class="row"><h1>📖 سورة ${esc(s.n)}</h1><a class="seg" href="#quran" style="padding:6px 12px;color:#fff;text-decoration:none">السور</a></div>
+    <div style="display:flex;gap:8px;margin-top:10px;align-items:center">
+      <button class="btn sm gold" id="qPlay">▶️ استمع</button>
+      <select class="in" id="qRec" style="width:auto;flex:1;padding:8px;background:rgba(255,255,255,.12);color:#fff;border-color:rgba(255,255,255,.25)">${RECITERS.map(r => `<option value="${r.id}" ${qGet('rec', 'ar.alafasy') === r.id ? 'selected' : ''} style="color:#000">${r.n}</option>`).join('')}</select>
+      <a class="btn sm ghost" href="#tasmee3-${sn}-1" style="color:#fff;border-color:rgba(255,255,255,.5)">🎤 سمّع</a>
+    </div></div></div>
+  <div class="wrap">
+    <div class="mushaf" id="mushaf">
+      ${sn !== 1 && sn !== 9 ? '<div class="basmala">بِسۡمِ ٱللَّهِ ٱلرَّحۡمَٰنِ ٱلرَّحِيمِ</div>' : ''}
+      <p class="qtext">${s.v.map((t, i) => `<span class="ayah ${mark && mark.s === sn && mark.a === i + 1 ? 'marked' : ''}" data-a="${i + 1}">${esc(t)} <span class="anum">﴿${arNum(i + 1)}﴾</span></span>`).join(' ')}</p>
+    </div>
+    <div style="display:flex;gap:8px;justify-content:space-between;padding:10px 0 24px">
+      ${sn > 1 ? `<a class="btn ghost sm" href="#quran-${sn - 1}">السابقة: ${esc(Q[sn - 2].n)}</a>` : '<span></span>'}
+      ${sn < 114 ? `<a class="btn ghost sm" href="#quran-${sn + 1}">التالية: ${esc(Q[sn].n)}</a>` : '<span></span>'}
+    </div>
+  </div>
+  <div class="qsheet hidden" id="qSheet"></div>`;
+  $('#qRec').onchange = e => { qSet('rec', e.target.value); if (QA.on) qaPlay(sn, QA.ayah); };
+  $('#qPlay').onclick = () => QA.on && QA.sn === sn ? qaStop() : qaPlay(sn, 1);
+  // كبسة على آية: علامة، استماع، تسميع
+  app.querySelectorAll('.ayah').forEach(el => el.onclick = () => {
+    const a = +el.dataset.a, sh = $('#qSheet');
+    sh.innerHTML = `<div class="qsheet-in"><div style="font-weight:800;margin-bottom:10px">سورة ${esc(s.n)} — آية ${arNum(a)}</div>
+      <button class="btn block" data-act="mark">🔖 حطّ علامة هون</button>
+      <button class="btn block ghost" data-act="play" style="margin-top:8px">▶️ اسمع من هون</button>
+      <button class="btn block ghost" data-act="tsm" style="margin-top:8px">🎤 سمّع من هون</button>
+      <button class="btn block ghost" data-act="close" style="margin-top:8px">إلغاء</button></div>`;
+    sh.classList.remove('hidden');
+    sh.onclick = ev => {
+      const act = ev.target.dataset?.act; if (!act && ev.target !== sh) return;
+      sh.classList.add('hidden');
+      if (act === 'mark') { qSet('mark', { s: sn, a }); app.querySelectorAll('.ayah.marked').forEach(x => x.classList.remove('marked')); el.classList.add('marked'); toast('🔖 انحطّت العلامة'); }
+      if (act === 'play') qaPlay(sn, a);
+      if (act === 'tsm') location.hash = `#tasmee3-${sn}-${a}`;
+    };
+  });
+  // آخر قراءة: أوّل آية ظاهرة عالشاشة
+  const io = new IntersectionObserver(es => { const v = es.filter(e => e.isIntersecting).map(e => +e.target.dataset.a); if (v.length) qSet('last', { s: sn, a: Math.min(...v) }); }, { rootMargin: '-120px 0px -60% 0px' });
+  app.querySelectorAll('.ayah').forEach(el => io.observe(el));
+  S.qio = io;
+  if (startAyah > 1) setTimeout(() => { const el = app.querySelector(`.ayah[data-a="${startAyah}"]`); if (el) { el.scrollIntoView({ block: 'center' }); el.classList.add('flash'); } }, 50);
+  else qSet('last', { s: sn, a: 1 });
+  qaSync();
+}
+
+// ---------- التلاوة بالصوت (آية آية، بدّا نت) ----------
+const QA = { on: false, sn: 0, ayah: 0, audio: null };
+function qaUrl(sn, a) {
+  const rec = RECITERS.find(r => r.id === qGet('rec', 'ar.alafasy')) || RECITERS[0];
+  return `https://cdn.islamic.network/quran/audio/${rec.br}/${rec.id}/${QURAN.offsets[sn - 1] + a}.mp3`;
+}
+function qaSync() {
+  const b = $('#qPlay'); if (b) b.textContent = QA.on && QA.sn === S.qsn ? '⏸️ وقّف' : '▶️ استمع';
+  app.querySelectorAll('.ayah.playing').forEach(x => x.classList.remove('playing'));
+  if (QA.on) { const el = app.querySelector(`.ayah[data-a="${QA.ayah}"]`); if (el && QA.sn === S.qsn) { el.classList.add('playing'); el.scrollIntoView({ block: 'center', behavior: 'smooth' }); } }
+}
+async function qaPlay(sn, a) {
+  await loadQuran();
+  if (!navigator.onLine) return toast('الاستماع بدّو نت 📶');
+  if (!QA.audio) {
+    QA.audio = new Audio();
+    QA.audio.onended = () => { if (!QA.on) return; const n = QURAN[QA.sn - 1].v.length; if (QA.ayah < n) qaPlay(QA.sn, QA.ayah + 1); else qaStop(); };
+    QA.audio.onerror = () => { if (QA.on) { toast('ما قدرنا نشغّل الصوت — شيّك النت'); qaStop(); } };
+  }
+  Object.assign(QA, { on: true, sn, ayah: a });
+  QA.audio.src = qaUrl(sn, a);
+  QA.audio.play().catch(() => { toast('اكبس ▶️ مرّة تانية'); qaStop(); });
+  // نحمّل الآية الجاية مسبقاً
+  if (a < QURAN[sn - 1].v.length) { const pre = new Audio(); pre.preload = 'auto'; pre.src = qaUrl(sn, a + 1); }
+  qSet('last', { s: sn, a });
+  qaSync();
+}
+function qaStop() { QA.on = false; try { QA.audio && QA.audio.pause(); } catch {} qaSync(); }
+
+// ---------- التسميع ----------
+// منحوّل الكلمة لشكل بسيط: بلا تشكيل ولا علامات وقف، والهمزات والتاء المربوطة موحّدة
+function qNorm(w, keepDaggerAlef) {
+  let s = w.replace(/ٰ/g, keepDaggerAlef ? 'ا' : '');
+  s = s.replace(/[ؐ-ًؚ-ٟۖ-ۭـ]/g, '');
+  s = s.replace(/[ٱأإآ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه').replace(/ؤ/g, 'و').replace(/ئ/g, 'ي').replace(/ء/g, '');
+  return s.replace(/[^ء-ي]/g, '');
+}
+function lev(a, b) {
+  if (a === b) return 0; const m = a.length, n = b.length; if (!m) return n; if (!n) return m;
+  let prev = Array.from({ length: n + 1 }, (_, j) => j);
+  for (let i = 1; i <= m; i++) { const cur = [i]; for (let j = 1; j <= n; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); prev = cur; }
+  return prev[n];
+}
+const qSim = (a, b) => (!a || !b) ? 0 : 1 - lev(a, b) / Math.max(a.length, b.length);
+// منقارن الكلام المسموع بالكلمات المطلوبة بالترتيب
+function qAlign(expected, heardText) {
+  const H = heardText.split(/\s+/).map(w => qNorm(w, true)).filter(Boolean);
+  const st = expected.map(() => 'todo'); let i = 0;
+  const sim = (k, h) => Math.max(qSim(expected[k].a, h), qSim(expected[k].b, h));
+  for (const h of H) {
+    if (i >= expected.length) break;
+    let found = -1;
+    // الكلمات القصيرة لازم تكون أدقّ (ملك ≠ ملوك)
+    const need = k => { const L = Math.max(expected[k].b.length, h.length); return L <= 3 ? 1 : L <= 5 ? 0.8 : 0.7; };
+    for (let j = i; j < Math.min(expected.length, i + 4); j++) if (sim(j, h) >= need(j)) { found = j; break; }
+    if (found >= 0) { for (let k = i; k < found; k++) st[k] = 'miss'; st[found] = 'ok'; i = found + 1; }
+    else if (sim(i, h) >= 0.4) { st[i] = 'bad'; i++; }
+  }
+  return { st, pos: i };
+}
+
+const TS = { on: false, rec: null, base: '', partial: '', words: [], hide: false, sn: 0, from: 1 };
+async function renderTasmee3(sn, from) {
+  const Q = await loadQuran();
+  if (!sn) { // اختيار السورة
+    const last = qGet('last', null);
+    app.innerHTML = `<div class="rhead"><div class="wrap"><div class="row"><h1>🎤 سمّع حفظك</h1><a class="seg" href="#quran" style="padding:6px 12px;color:#fff;text-decoration:none">رجوع</a></div></div></div>
+    <div class="wrap"><div class="card" style="margin-top:14px">
+      <div class="field"><label>السورة</label><select class="in" id="tsS">${Q.map((s, i) => `<option value="${i + 1}" ${last && last.s === i + 1 ? 'selected' : ''}>${arNum(i + 1)}. ${esc(s.n)}</option>`).join('')}</select></div>
+      <div class="field"><label>من الآية</label><input class="in" id="tsA" type="number" min="1" value="1" inputmode="numeric"></div>
+      <button class="btn block" id="tsGo">ابدأ 🎤</button>
+      <div style="font-size:13px;color:var(--muted);margin-top:12px;line-height:1.8">💡 التطبيق بيسمعك وبيقارن <b>الكلمات</b> بالمصحف: بيعلّم الكلمة الصحّ بالأخضر، والناقصة أو الغلط بالأحمر. ما بيصحّح التجويد ولا مخارج الحروف.</div>
+    </div></div>`;
+    $('#tsGo').onclick = () => { const s = +$('#tsS').value, a = Math.max(1, Math.min(Q[s - 1].v.length, +$('#tsA').value || 1)); location.hash = `#tasmee3-${s}-${a}`; };
+    return;
+  }
+  const s = Q[sn - 1]; from = Math.max(1, Math.min(s.v.length, from || 1));
+  // الكلمات من الآية المختارة لآخر السورة (أو ٣٠ آية كحدّ أقصى)
+  const words = [];
+  for (let a = from; a <= Math.min(s.v.length, from + 29); a++)
+    s.v[a - 1].split(/\s+/).forEach(w => { const a1 = qNorm(w, false), b1 = qNorm(w, true); if (a1 || b1) words.push({ w, a: a1, b: b1, ayah: a }); });
+  Object.assign(TS, { words, sn, from, base: '', partial: '', hide: qGet('tsHide', false) });
+  app.innerHTML = `<div class="rhead"><div class="wrap"><div class="row"><h1>🎤 ${esc(s.n)} — من آية ${arNum(from)}</h1><a class="seg" href="#tasmee3" style="padding:6px 12px;color:#fff;text-decoration:none">رجوع</a></div>
+    <div style="display:flex;align-items:center;gap:10px;margin-top:10px"><div class="bar" style="flex:1;margin-top:0"><i id="tsBar"></i></div><span id="tsCnt" style="font-size:13px;white-space:nowrap"></span></div></div></div>
+  <div class="wrap">
+    <div class="sw" style="padding:10px 4px"><b>🙈 خبّي الآيات (للحفظ)</b><input type="checkbox" class="tg" id="tsHide" ${TS.hide ? 'checked' : ''}></div>
+    <div class="mushaf"><p class="qtext" id="tsText"></p></div>
+    <div id="tsHeard" style="font-size:13px;color:var(--muted);min-height:20px;margin:8px 4px"></div>
+    <div style="display:flex;gap:10px;justify-content:center;align-items:center;padding:8px 0 30px">
+      <button class="btn ghost sm" id="tsReset">↺ من جديد</button>
+      <button class="mic" id="tsMic">🎤</button>
+      <button class="btn ghost sm" id="tsSkip">تخطّي كلمة</button>
+    </div>
+  </div>`;
+  $('#tsHide').onchange = e => { TS.hide = e.target.checked; qSet('tsHide', TS.hide); tsPaint(); };
+  $('#tsMic').onclick = () => TS.on ? tsStop() : tsStart();
+  $('#tsReset').onclick = () => { tsStop(); TS.base = ''; TS.partial = ''; TS.skip = 0; tsPaint(); };
+  $('#tsSkip').onclick = () => { TS.base += ' ' + TS.words[Math.min(TS.words.length - 1, tsResult().pos)].b; tsPaint(); };
+  tsPaint();
+}
+function tsResult() { return qAlign(TS.words, (TS.base + ' ' + TS.partial).trim()); }
+function tsPaint() {
+  const box = $('#tsText'); if (!box) return;
+  const { st, pos } = tsResult();
+  let html = '', lastAyah = 0;
+  TS.words.forEach((x, k) => {
+    if (x.ayah !== lastAyah && lastAyah) html += `<span class="anum">﴿${arNum(lastAyah)}﴾</span> `;
+    lastAyah = x.ayah;
+    const cls = st[k] === 'ok' ? 'w-ok' : st[k] === 'miss' ? 'w-miss' : st[k] === 'bad' ? 'w-bad' : (k === pos ? 'w-next' : '');
+    const hidden = TS.hide && st[k] === 'todo';
+    html += `<span class="w ${cls} ${hidden ? 'w-hid' : ''}">${hidden ? '••••' : esc(x.w)}</span> `;
+  });
+  if (lastAyah) html += `<span class="anum">﴿${arNum(lastAyah)}﴾</span>`;
+  box.innerHTML = html;
+  const ok = st.filter(x => x === 'ok').length, err = st.filter(x => x === 'miss' || x === 'bad').length;
+  $('#tsBar').style.width = (pos / TS.words.length * 100) + '%';
+  $('#tsCnt').textContent = `✓ ${arNum(ok)}  ✗ ${arNum(err)}`;
+  if (pos >= TS.words.length && TS.on) { tsStop(); toast(err ? `خلصت! عندك ${arNum(err)} غلطات — الحمر 🔴` : 'ما شاء الله! بلا ولا غلطة 🌟'); }
+  const nx = box.querySelector('.w-next'); if (nx && TS.on) nx.scrollIntoView({ block: 'center', behavior: 'smooth' });
+}
+async function tsStart() {
+  TS.on = true; $('#tsMic')?.classList.add('on'); $('#tsHeard').textContent = '🎙️ عم نسمعك… اقرا';
+  if (NATIVE) {
+    const SR = TS.rec || (TS.rec = Capacitor.registerPlugin('SpeechRecognition'));
+    try {
+      const perm = await SR.requestPermissions();
+      if (perm.speechRecognition !== 'granted') throw new Error('لازم تسمح بالميكروفون');
+      const { available } = await SR.available();
+      if (!available) throw new Error('التعرّف عالصوت مش متوفّر عهالتلفون (بدّو تطبيق Google)');
+      if (!TS.lis) {
+        TS.lis = true;
+        SR.addListener('partialResults', d => { TS.partial = (d.matches && d.matches[0]) || ''; $('#tsHeard').textContent = '🎙️ ' + TS.partial; tsPaint(); });
+        SR.addListener('listeningState', d => { if (d.status === 'stopped') { if (TS.partial) { TS.base += ' ' + TS.partial; TS.partial = ''; } if (TS.on) setTimeout(() => TS.on && SR.start({ language: 'ar-SA', partialResults: true, popup: false }).catch(() => {}), 250); } });
+      }
+      await SR.start({ language: 'ar-SA', partialResults: true, popup: false });
+    } catch (e) { toast(e.message || 'ما زبط الميكروفون'); tsStop(); }
+    return;
+  }
+  const C = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!C) { toast('متصفحك ما بيدعم التسميع — جرّب Chrome أو تطبيق الأندرويد'); return tsStop(); }
+  const r = new C(); TS.rec = r;
+  r.lang = 'ar-SA'; r.continuous = true; r.interimResults = true;
+  r.onresult = ev => {
+    let fin = '', part = '';
+    for (let k = ev.resultIndex; k < ev.results.length; k++) (ev.results[k].isFinal ? (fin += ' ' + ev.results[k][0].transcript) : (part += ' ' + ev.results[k][0].transcript));
+    if (fin) TS.base += ' ' + fin; TS.partial = part;
+    $('#tsHeard').textContent = '🎙️ ' + (part || fin).trim(); tsPaint();
+  };
+  r.onerror = e => { if (e.error === 'not-allowed') { toast('لازم تسمح بالميكروفون'); tsStop(); } };
+  r.onend = () => { if (TS.on) try { r.start(); } catch {} };
+  try { r.start(); } catch { tsStop(); }
+}
+function tsStop() {
+  TS.on = false; $('#tsMic')?.classList.remove('on');
+  if ($('#tsHeard')) $('#tsHeard').textContent = '';
+  try { NATIVE ? TS.rec && TS.rec.stop() : TS.rec && TS.rec.stop(); } catch {}
+  if (TS.partial) { TS.base += ' ' + TS.partial; TS.partial = ''; }
+}
