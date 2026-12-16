@@ -1,0 +1,105 @@
+# التسميع الدقيق: بيحضّر نموذج ترتيل (tarteel-ai/whisper-base-ar-quran، رخصة Apache-2.0)
+# بيحوّلو لصيغة whisper.cpp، بيصغّرو، بيجرّبو على تلاوات حقيقية، وبيحطّو بصفحة Releases.
+# بيكفي تشغّلو مرّة وحدة: Actions، بعدين quran-model، بعدين Run workflow
+name: quran-model
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  model:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+
+      - name: Python tools
+        run: |
+          pip install --quiet torch --index-url https://download.pytorch.org/whl/cpu
+          pip install --quiet "transformers>=4.40,<5" numpy huggingface_hub
+
+      - name: Download Tarteel model
+        run: |
+          python - <<'PY'
+          from huggingface_hub import snapshot_download
+          snapshot_download('tarteel-ai/whisper-base-ar-quran', local_dir='hf',
+                            allow_patterns=['*.json', '*.txt', '*.bin', '*.safetensors'])
+          PY
+          ls -la hf
+
+      - name: whisper.cpp + openai/whisper (for mel filters)
+        run: |
+          git clone --depth 1 --branch v1.9.6 https://github.com/ggml-org/whisper.cpp wcpp
+          git clone --depth 1 https://github.com/openai/whisper openai-whisper
+          cmake -S wcpp -B wbuild -DCMAKE_BUILD_TYPE=Release -DWHISPER_BUILD_EXAMPLES=ON > /dev/null
+          cmake --build wbuild -j 4 --target whisper-cli whisper-quantize > /dev/null
+          ls wbuild/bin
+
+      - name: Convert + quantize
+        run: |
+          mkdir -p out
+          python wcpp/models/convert-h5-to-ggml.py hf openai-whisper out
+          ./wbuild/bin/whisper-quantize out/ggml-model.bin out/quran-whisper-base-q8_0.bin q8_0
+          ls -la out
+
+      - name: Test on real recitations
+        run: |
+          sudo apt-get install -y -qq ffmpeg > /dev/null || true
+          mkdir -p audio
+          : > results.tsv
+          LIST="1:1:1 1:2:2 1:3:3 1:4:4 1:5:5 1:6:6 1:7:7 2:255:262 18:1:2141 18:2:2142 18:3:2143 67:1:5242 67:2:5243 67:3:5244 112:1:6222 112:2:6223 112:3:6224 112:4:6225 114:1:6231 114:2:6232 114:3:6233 114:4:6234 114:5:6235 114:6:6236"
+          for REC in ar.alafasy ar.husary ar.minshawi; do
+            for item in $LIST; do
+              S=${item%%:*}; R=${item#*:}; A=${R%%:*}; G=${R#*:}
+              F=audio/$REC-$G
+              curl -sfL "https://cdn.islamic.network/quran/audio/128/$REC/$G.mp3" -o $F.mp3 || { echo "skip $REC $G"; continue; }
+              ffmpeg -loglevel error -y -i $F.mp3 -ar 16000 -ac 1 -c:a pcm_s16le $F.wav
+              for MODE in full fast; do
+                AC=0
+                if [ $MODE = fast ]; then
+                  DUR=$(ffprobe -v error -show_entries format=duration -of csv=p=0 $F.wav)
+                  AC=$(python -c "import math;print(min(1500,max(256,math.ceil($DUR*50)+64)))")
+                fi
+                T0=$(date +%s%3N)
+                TXT=$(./wbuild/bin/whisper-cli -m out/quran-whisper-base-q8_0.bin -l ar -nt -np -t 4 -ac $AC -tp 0 -nf -f $F.wav 2>/dev/null | tr '\n' ' ' | sed 's/  */ /g')
+                T1=$(date +%s%3N)
+                printf '%s\t%s\t%s:%s\t%s\t%s\n' "$REC" "$MODE" "$S" "$A" "$((T1-T0))" "$TXT" >> results.tsv
+              done
+            done
+          done
+          node tools/model-eval.cjs results.tsv > eval.md
+          cat eval.md
+          head -20 results.tsv
+
+      - name: Release notes
+        run: |
+          SIZE=$(stat -c %s out/quran-whisper-base-q8_0.bin)
+          {
+            echo "نموذج التسميع الدقيق — مأخوذ من tarteel-ai/whisper-base-ar-quran (رخصة Apache-2.0)، محوّل لـ whisper.cpp ومصغّر (q8_0)."
+            echo ""
+            echo "الحجم: $SIZE bytes"
+            echo ""
+            echo "## تجربة على تلاوات حقيقية (كمبيوتر GitHub، ٤ threads)"
+            cat eval.md
+          } > notes.md
+          cp hf/README.md out/MODEL-README.md 2>/dev/null || true
+          printf 'Model: tarteel-ai/whisper-base-ar-quran\nLicense: Apache-2.0\nhttps://huggingface.co/tarteel-ai/whisper-base-ar-quran\nhttps://www.apache.org/licenses/LICENSE-2.0\n' > out/LICENSE-model.txt
+
+      - name: Publish (not as latest — the APK link stays the same)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: model-v1
+          name: نموذج التسميع الدقيق
+          body_path: notes.md
+          prerelease: true
+          make_latest: false
+          files: |
+            out/quran-whisper-base-q8_0.bin
+            out/LICENSE-model.txt
