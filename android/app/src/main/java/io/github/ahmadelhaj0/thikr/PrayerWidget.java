@@ -30,7 +30,9 @@ public class PrayerWidget extends AppWidgetProvider {
         v.setOnClickPendingIntent(R.id.root, WidgetUpdater.openApp(ctx));
         String city = WidgetData.city(ctx);
         v.setTextViewText(R.id.city, "🕌 " + (city.isEmpty() ? "مواقيت الصلاة" : city));
-        v.setTextViewText(R.id.date, new SimpleDateFormat("EEEE d MMMM", WidgetData.AR).format(new Date()));
+        String hj = WidgetData.hijri(ctx, WidgetData.today());
+        String greg = new SimpleDateFormat("EEEE d MMMM", WidgetData.AR).format(new Date());
+        v.setTextViewText(R.id.date, hj.isEmpty() ? greg : greg + "  ·  " + hj);
 
         long[] t = WidgetData.times(ctx, WidgetData.today());
         if (t == null) {

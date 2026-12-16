@@ -64,6 +64,18 @@ public final class WidgetData {
         return null;
     }
 
+    /** التاريخ الهجري لهاليوم (بيبعتو التطبيق). */
+    static String hijri(Context c, String day) {
+        try {
+            JSONArray days = new JSONArray(p(c).getString("days", "[]"));
+            for (int i = 0; i < days.length(); i++) {
+                JSONObject d = days.getJSONObject(i);
+                if (day.equals(d.optString("d"))) return d.optString("h", "");
+            }
+        } catch (Exception ignored) {}
+        return "";
+    }
+
     static long[] tomorrowTimes(Context c) {
         Calendar cal = Calendar.getInstance();
         cal.add(Calendar.DAY_OF_MONTH, 1);
