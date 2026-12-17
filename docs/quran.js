@@ -50,7 +50,7 @@ const RECITERS = [
   { id: 'ar.alafasy', n: 'مشاري العفاسي', src: [IN(128, 'ar.alafasy'), EA('Alafasy_128kbps')] },
   { id: 'ar.husary', n: 'محمود خليل الحصري', src: [IN(128, 'ar.husary'), EA('Husary_128kbps')] },
   { id: 'ar.minshawi', n: 'محمد صدّيق المنشاوي', src: [IN(128, 'ar.minshawi'), EA('Minshawy_Murattal_128kbps')] },
-  { id: 'ar.abdulbasit', n: 'عبد الباسط عبد الصمد', src: [IN(192, 'ar.abdulbasit'), EA('Abdul_Basit_Murattal_192kbps')] },
+  { id: 'ar.abdulbasit', n: 'عبد الباسط عبد الصمد', src: [EA('Abdul_Basit_Murattal_192kbps'), IN(192, 'ar.abdulbasitmurattal')] },
   { id: 'shatri', n: 'أبو بكر الشاطري', src: [EA('Abu_Bakr_Ash-Shaatree_128kbps'), IN(128, 'ar.shaatree')] },
   { id: 'ayyoub', n: 'محمد أيوب', src: [{ t: 'hosted', id: 'ayyoub' }, EA('Muhammad_Ayyoub_128kbps'), IN(128, 'ar.muhammadayyoub')] },
   { id: 'islamsobhi', n: 'إسلام صبحي', src: [{ t: 'timed' }] },
