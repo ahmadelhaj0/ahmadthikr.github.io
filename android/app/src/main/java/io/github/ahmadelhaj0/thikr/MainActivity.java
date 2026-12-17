@@ -21,6 +21,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(PrayerAlarmPlugin.class);
         registerPlugin(ThikrWidgetPlugin.class);
         registerPlugin(Tasmee3Plugin.class);
+        registerPlugin(QuranAudioPlugin.class);
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
         startDiagnostics();
