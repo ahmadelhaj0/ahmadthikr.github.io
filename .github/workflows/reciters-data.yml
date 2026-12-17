@@ -1,0 +1,27 @@
+# القرّاء: بيتأكّد إنّو روابط كل القرّاء شغّالة، وبيجيب توقيت الآيات لإسلام صبحي (mp3quran.net)
+# وبيحفظو بـ docs/quran/reciters.json. بيشتغل لحالو كل جمعة، والتطبيق بياخد آخر نسخة من الموقع.
+name: reciters-data
+on:
+  workflow_dispatch:
+  # كل جمعة الصبح: إذا رابط قارئ وقف، بيفشل وGitHub بيبعتلك إيميل
+  schedule:
+    - cron: '17 5 * * 5'
+permissions:
+  contents: write
+jobs:
+  data:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - name: Build reciters.json
+        run: node tools/reciters-data.mjs docs/quran/reciters.json
+      - name: Commit
+        run: |
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add docs/quran/reciters.json
+          git diff --cached --quiet || git commit -m "reciters data"
+          git push
