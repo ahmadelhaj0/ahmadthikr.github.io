@@ -23,10 +23,12 @@ jobs:
         id: pick
         run: |
           case "${{ inputs.reciter }}" in
-            ayyoub) echo "page=https://qurancomplex.gov.sa/quran-audio-hafs-ayyoub/" >> $GITHUB_OUTPUT ;;
+            # البصمة (SHA-256) منشورة على صفحة المجمّع: بتأكّد إنّو الملف نفسو بالظبط
+            ayyoub) echo "page=https://qurancomplex.gov.sa/quran-audio-hafs-ayyoub/" >> $GITHUB_OUTPUT
+                    echo "sha=7D82D979B1DCB2AE543812AE03FEF71E745CDBE60C084FC9B1EE3E25E84FFCE2" >> $GITHUB_OUTPUT ;;
           esac
       - name: Download, check and join
-        run: python3 tools/mirror_recitation.py "${{ steps.pick.outputs.page }}" "${{ inputs.reciter }}" out docs/quran/quran.json
+        run: python3 tools/mirror_recitation.py "${{ steps.pick.outputs.page }}" "${{ inputs.reciter }}" out docs/quran/quran.json "${{ steps.pick.outputs.sha }}"
       - name: Licence note
         run: |
           printf 'Recitation: King Fahd Glorious Quran Printing Complex (KFGQPC), Madinah\nSource: %s\nLicence: the Complex offers these recordings for free general use in computer apps, broadcasting and websites.\nThis copy joins the official per-ayah files into one file per surah (64 kbps) with exact ayah times.\n' "${{ steps.pick.outputs.page }}" > out/LICENSE-recitation.txt
