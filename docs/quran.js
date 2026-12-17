@@ -119,12 +119,64 @@ async function renderQuran() {
   app.querySelector('.pull').innerHTML = `
     ${cont(last, 'كمّل من وين وقفت', '📍')}${cont(mark, 'العلامة', '🔖')}
     <a class="qcont" href="#tasmee3"><b>🎤</b><div><div style="font-weight:800">سمّع حفظك</div><div style="font-size:13px;color:var(--muted)">اقرا بصوتك والتطبيق بيقلّك وين غلطت</div></div></a>
+    ${NATIVE ? '<div id="qAll"></div>' : ''}
     <input class="in" id="qSearch" placeholder="🔎 دوّر على سورة (اسم أو رقم)" style="margin:6px 0 12px">
     <div class="card" id="qList" style="padding:6px 12px"></div>`;
   const list = q => Q.map((s, i) => ({ s, i })).filter(({ s, i }) => !q || s.n.includes(q) || String(i + 1) === q || arNum(i + 1) === q)
     .map(({ s, i }) => `<a class="qrow" href="#quran-${i + 1}"><span class="qn">${arNum(i + 1)}</span><span class="qname">${esc(s.n)}</span><span class="qmeta">${s.t === 'م' ? 'مكّية' : 'مدنيّة'} · ${arNum(s.v.length)} آية</span></a>`).join('') || '<div class="empty">ما في سورة بهالاسم</div>';
   $('#qList').innerHTML = list('');
   $('#qSearch').oninput = e => { $('#qList').innerHTML = list(e.target.value.trim().replace(/^سورة\s*/, '')); };
+  if (NATIVE) saveAllCard();
+}
+
+// ---------- احفظ القرآن كامل بصوت قارئ (APK) ----------
+async function surahsOf(rec) {
+  if (rec.src.length === 1 && rec.src[0].t === 'timed') { const D = await loadRData(); return D && D.islamSobhi ? D.islamSobhi.surahs : []; }
+  return Array.from({ length: 114 }, (_, i) => i + 1);
+}
+async function saveAllCard() {
+  const box = $('#qAll'); if (!box) return;
+  const rec = recNow(), all = await surahsOf(rec), saved = all.filter(s => DL()[rec.id] && DL()[rec.id][s]).length;
+  if (S.saveAll) {
+    const p = S.saveAll;
+    box.innerHTML = `<div class="mdl"><div style="font-weight:800">💾 عم نحفظ القرآن بصوت ${esc(p.rec.n)}… ${arNum(p.done)} / ${arNum(p.total)} سورة</div>
+      <div class="bar" style="margin:8px 0"><i style="width:${p.total ? p.done / p.total * 100 : 0}%"></i></div>
+      <div style="font-size:12px;color:var(--muted)">${p.now ? 'هلّق: سورة ' + esc(QURAN[p.now - 1].n) + ' ' + arNum(p.pct || 0) + '٪ — ' : ''}خلّي التطبيق مفتوح والأحسن عالـ WiFi. إذا انقطع، بيكمّل من وين وقف.</div>
+      <button class="linkbtn" id="saStop" style="margin-top:6px">وقّف</button></div>`;
+    $('#saStop').onclick = () => { S.saveAll.stop = true; toast('رح يوقف بعد هالسورة'); };
+    return;
+  }
+  const done = saved >= all.length && all.length;
+  box.innerHTML = `<div class="mdl">
+    <div style="font-weight:800">💾 احفظ القرآن كامل عالتلفون</div>
+    <div style="font-size:13px;color:var(--muted);line-height:1.8;margin:4px 0 8px">بصوت <b>${esc(rec.n)}</b> (بتغيّر القارئ من صفحة أيّ سورة) · محفوظ: ${arNum(saved)} من ${arNum(all.length)} سورة<br>بعدها بتسمع بلا نت وللأبد، حتى لو موقع القارئ سكّر. الحجم تقريباً ٦٠٠ ميغا لـ ١.٥ غيغا.</div>
+    ${done ? '<div style="color:var(--ok);font-weight:700">✓ القرآن كلّو محفوظ بهالصوت</div>' : `<button class="btn block" id="saGo">${saved ? 'كمّل الحفظ' : 'احفظ القرآن كامل'}</button>`}
+    ${saved ? '<button class="linkbtn" id="saDel" style="margin-top:8px">امسح كل سور هالقارئ</button>' : ''}</div>`;
+  const go = $('#saGo'); if (go) go.onclick = () => saveAll(rec);
+  const del = $('#saDel'); if (del) del.onclick = async () => {
+    if (!confirm(`تمسح كل السور المحفوظة بصوت ${rec.n}؟`)) return;
+    for (const s of Object.keys(DL()[rec.id] || {})) await rmSurah(rec, +s);
+    toast('انمسحو'); saveAllCard();
+  };
+}
+async function saveAll(rec) {
+  if (S.saveAll) return;
+  if (!navigator.onLine) return toast('الحفظ بدّو نت 📶');
+  await loadQuran();
+  const all = await surahsOf(rec);
+  const todo = all.filter(s => !(DL()[rec.id] && DL()[rec.id][s]));
+  S.saveAll = { rec, total: all.length, done: all.length - todo.length, now: 0, pct: 0, stop: false };
+  saveAllCard();
+  let failed = 0;
+  for (const s of todo) {
+    if (S.saveAll.stop) break;
+    S.saveAll.now = s; S.saveAll.pct = 0; saveAllCard();
+    try { await dlSurah(rec, s, (d, t) => { S.saveAll.pct = Math.round(d / Math.max(1, t) * 100); if (location.hash === '#quran') saveAllCard(); }); S.saveAll.done++; }
+    catch (e) { failed++; if (!navigator.onLine) { toast('انقطع النت — كمّل بعدين من نفس المحل'); break; } if (failed >= 3) { toast(e.message || 'ما زبط الحفظ'); break; } }
+  }
+  const p = S.saveAll; S.saveAll = null;
+  if (p.done >= p.total) toast(`✓ القرآن كلّو محفوظ بصوت ${p.rec.n}`);
+  if (location.hash === '#quran') saveAllCard();
 }
 
 const toLatin = v => String(v || '').replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d));
