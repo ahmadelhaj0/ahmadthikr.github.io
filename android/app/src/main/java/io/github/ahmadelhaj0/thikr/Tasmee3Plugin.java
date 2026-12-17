@@ -16,7 +16,15 @@ import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import com.getcapacitor.annotation.Permission;
 import com.getcapacitor.annotation.PermissionCallback;
+import com.getcapacitor.JSArray;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.util.ArrayList;
+import org.json.JSONObject;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -146,6 +154,89 @@ public class Tasmee3Plugin extends Plugin {
         if (b == null) return "";
         ArrayList<String> m = b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
         return (m == null || m.isEmpty() || m.get(0) == null) ? "" : m.get(0);
+    }
+
+    // ---------- حفظ التلاوة عالتلفون ----------
+    private File audioRoot() { File d = new File(getContext().getFilesDir(), "audio"); d.mkdirs(); return d; }
+
+    @PluginMethod
+    public void audioDir(PluginCall call) {
+        JSObject o = new JSObject();
+        o.put("path", audioRoot().getAbsolutePath());
+        call.resolve(o);
+    }
+
+    /** items: [{url, path}] — path نسبي جوّا فولدر audio. بيبعت 'audioDl' {id, done, total}. */
+    @PluginMethod
+    public void downloadFiles(PluginCall call) {
+        final String id = call.getString("id", "");
+        final JSArray items = call.getArray("items");
+        if (items == null) { call.reject("no items"); return; }
+        new Thread(() -> {
+            try {
+                File root = audioRoot();
+                int n = items.length();
+                for (int i = 0; i < n; i++) {
+                    JSONObject it = items.getJSONObject(i);
+                    String rel = it.getString("path");
+                    if (rel.contains("..")) throw new Exception("bad path");
+                    File out = new File(root, rel);
+                    if (!(out.exists() && out.length() > 0)) {
+                        out.getParentFile().mkdirs();
+                        File part = new File(out.getPath() + ".part");
+                        String err = null;
+                        for (int t = 0; t < 3; t++) { err = fetch(it.getString("url"), part); if (err == null) break; Thread.sleep(1500); }
+                        if (err != null) { part.delete(); throw new Exception(err); }
+                        if (!part.renameTo(out)) throw new Exception("ما قدرنا نحفظ الملف");
+                    }
+                    JSObject o = new JSObject();
+                    o.put("id", id); o.put("done", i + 1); o.put("total", n);
+                    notifyListeners("audioDl", o);
+                }
+                call.resolve();
+            } catch (Exception e) {
+                call.reject("ما زبط الحفظ: " + e.getMessage());
+            }
+        }, "thikr-audio-dl").start();
+    }
+
+    private static String fetch(String url, File to) {
+        HttpURLConnection con = null;
+        try {
+            con = (HttpURLConnection) new URL(url).openConnection();
+            con.setInstanceFollowRedirects(true);
+            con.setConnectTimeout(20000);
+            con.setReadTimeout(30000);
+            int code = con.getResponseCode();
+            if (code / 100 != 2) return "السيرفر ردّ " + code;
+            long total = con.getContentLengthLong();
+            try (InputStream in = con.getInputStream(); OutputStream os = new FileOutputStream(to)) {
+                byte[] buf = new byte[1 << 16]; int r;
+                while ((r = in.read(buf)) > 0) os.write(buf, 0, r);
+            }
+            if (total > 0 && to.length() != total) return "التنزيل ما كمل";
+            return null;
+        } catch (Exception e) {
+            return e.getMessage();
+        } finally {
+            if (con != null) con.disconnect();
+        }
+    }
+
+    @PluginMethod
+    public void deleteAudio(PluginCall call) {
+        JSArray paths = call.getArray("paths");
+        int n = 0;
+        try {
+            File root = audioRoot();
+            for (int i = 0; paths != null && i < paths.length(); i++) {
+                String rel = paths.getString(i);
+                if (!rel.contains("..") && new File(root, rel).delete()) n++;
+            }
+        } catch (Exception ignored) {}
+        JSObject o = new JSObject();
+        o.put("deleted", n);
+        call.resolve(o);
     }
 
     // ---------- التسميع الدقيق: ملف النموذج ----------
