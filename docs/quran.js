@@ -77,9 +77,10 @@ async function audioFor(rec, s, a, opts = {}) {
   // ١) محفوظة عالتلفون
   const d = !opts.noLocal && NATIVE && AUDIO_DIR && DL()[rec.id] && DL()[rec.id][s];
   if (d) {
-    if (d.kind === 'ayah') return { kind: 'ayah', src: localSrc(`${rec.id}/${p3(s)}${p3(a)}.mp3`), idx: 'local' };
+    const L = p => opts.raw ? AUDIO_DIR + '/' + p : localSrc(p);
+    if (d.kind === 'ayah') return { kind: 'ayah', src: L(`${rec.id}/${p3(s)}${p3(a)}.mp3`), idx: 'local' };
     const t = d.timing && d.timing[a - 1];
-    return { kind: d.kind, src: localSrc(`${rec.id}/${p3(s)}.mp3`), start: t ? t[0] / 1000 : 0, end: t ? t[1] / 1000 : 0, timing: d.timing, idx: 'local' };
+    return { kind: d.kind, src: L(`${rec.id}/${p3(s)}.mp3`), start: t ? t[0] / 1000 : 0, end: t ? t[1] / 1000 : 0, timing: d.timing, idx: 'local' };
   }
   let lastErr = 'ما قدرنا نشغّل الصوت — شيّك النت';
   for (let i = 0; i < rec.src.length; i++) {
@@ -254,7 +255,11 @@ async function renderSurah(sn, startAyah) {
   </div>
   <div class="qsheet hidden" id="qSheet"></div>`;
   $('#qRec').onchange = e => { qSet('rec', e.target.value); if (QA.on) qaPlay(sn, QA.ayah); if (NATIVE) dlButton(sn); };
-  $('#qPlay').onclick = () => QA.on && QA.sn === sn ? qaStop() : qaPlay(sn, 1);
+  $('#qPlay').onclick = () => {
+    if (QA.on && QA.sn === sn) return qaStop();
+    if (NATIVE && QA.paused && QA.sn === sn && QA.np) { QA.np.resume(); return; }   // وقفة من الإشعار: كمّل
+    qaPlay(sn, 1);
+  };
   if (NATIVE) dlButton(sn);
   // كبسة على آية: علامة، استماع، تسميع
   app.querySelectorAll('.ayah').forEach(el => el.onclick = () => {
@@ -322,12 +327,13 @@ async function qaPrepNext(rec, sn, a) {
   QA.next = { src: x.src, el: other, rec: rec.id };
 }
 function qaSync() {
-  const b = $('#qPlay'); if (b) b.textContent = QA.on && QA.sn === S.qsn ? '⏸️ وقّف' : '▶️ استمع';
+  const b = $('#qPlay'); if (b) b.textContent = QA.on && QA.sn === S.qsn ? '⏸️ وقّف' : (QA.paused && QA.sn === S.qsn ? '▶️ كمّل' : '▶️ استمع');
   app.querySelectorAll('.ayah.playing').forEach(x => x.classList.remove('playing'));
   if (QA.on && QA.ayah && QA.mode !== 'surah') { const el = app.querySelector(`.ayah[data-a="${QA.ayah}"]`); if (el && QA.sn === S.qsn) { el.classList.add('playing'); el.scrollIntoView({ block: 'center', behavior: 'smooth' }); } }
 }
 async function qaPlay(sn, a, retry) {
   await loadQuran();
+  if (NATIVE) return qaPlayNative(sn, a, retry);   // بالتطبيق: بيضلّ شغّال لو طفيت الشاشة
   const rec = recNow(); qaAudio();
   const x = await audioFor(rec, sn, a);
   if (x.err) { toast(x.err); return qaStop(); }
@@ -350,7 +356,7 @@ async function qaPlay(sn, a, retry) {
   qSet('last', { s: sn, a });
   qaSync();
 }
-function qaStop() { QA.on = false; QA.next = null; (QA.els || []).forEach(e => { try { e.pause(); } catch {} }); qaSync(); }
+function qaStop() { if (NATIVE && QA.np) { QA.paused = false; QA.np.stop().catch(() => {}); } QA.on = false; QA.next = null; (QA.els || []).forEach(e => { try { e.pause(); } catch {} }); qaSync(); }
 // آية وحدة بس (للتصحيح). القارئ اللي بيقرا سور كاملة بلا توقيت منستبدلو بالعفاسي.
 async function playOnce(s, a, onEnd) {
   await loadQuran();
@@ -367,6 +373,55 @@ async function playOnce(s, a, onEnd) {
     au.ontimeupdate = () => { if (x.end && au.currentTime >= x.end) { au.pause(); au.ontimeupdate = null; onEnd && onEnd(); } };
   }
   au.play().catch(() => {});
+}
+
+// ---------- التلاوة بالخلفية (تطبيق الأندرويد) ----------
+const NA = () => QA.np || (QA.np = Capacitor.registerPlugin('QuranAudio'));
+async function qaPlayNative(sn, a, retry) {
+  const rec = recNow(), P = NA();
+  await initAudioDir();
+  if (!QA.npLis) {
+    QA.npLis = true;
+    P.addListener('item', d => {
+      const it = QA.list && QA.list[d.index]; if (!it || !QA.on || !it.a) return;
+      QA.ayah = it.a; qSet('last', { s: QA.sn, a: it.a }); qaSync();
+    });
+    P.addListener('progress', d => {
+      if (!QA.on || QA.mode !== 'timed' || !QA.timing) return;
+      let a2 = QA.ayah; for (let i = 0; i < QA.timing.length; i++) if (d.pos >= QA.timing[i][0]) a2 = i + 1;
+      if (a2 !== QA.ayah) { QA.ayah = a2; qSet('last', { s: QA.sn, a: a2 }); qaSync(); }
+    });
+    P.addListener('state', d => {
+      if (d.state === 'playing') { QA.on = true; QA.paused = false; }
+      else if (d.state === 'paused') { QA.on = false; QA.paused = true; }
+      else { QA.on = false; QA.paused = false; }
+      qaSync();
+    });
+    P.addListener('error', d => {
+      const it = QA.list && QA.list[d.index]; if (!it) return;
+      if (it.idx !== 'local') { BAD.add(QA.recId + ':' + it.idx); qaPlay(QA.sn, it.a || QA.ayah, true); }
+      else { toast('الملف المحفوظ خربان — امسحو ونزّلو من جديد'); QA.on = false; qaSync(); }
+    });
+  }
+  const x = await audioFor(rec, sn, a, { raw: true });
+  if (x.err) { toast(x.err); return qaStop(); }
+  if (x.idx !== 'local' && !navigator.onLine) { toast('الاستماع بدّو نت 📶 (أو احفظ السورة عالتلفون)'); return qaStop(); }
+  if (x.kind === 'surah' && a > 1 && !retry) toast('هالقارئ بيقرا السورة كاملة من أوّلها');
+  const name = QURAN[sn - 1].n, list = [];
+  if (x.kind === 'ayah') {
+    for (let k = a; k <= QURAN[sn - 1].v.length; k++) {
+      const y = k === a ? x : await audioFor(rec, sn, k, { raw: true });
+      if (y.err) break;
+      list.push({ url: y.src, title: `سورة ${name} — آية ${arNum(k)}`, a: k, idx: y.idx });
+    }
+  } else {
+    list.push({ url: x.src, title: `سورة ${name}`, startMs: Math.round((x.start || 0) * 1000), a: x.kind === 'timed' ? a : 0, idx: x.idx });
+  }
+  Object.assign(QA, { on: true, paused: false, sn, ayah: a, mode: x.kind, timing: x.timing || null, cur: x, list, recId: rec.id });
+  try { await P.play({ items: list.map(i => ({ url: i.url, title: i.title, startMs: i.startMs || 0 })), index: 0, subtitle: rec.n }); }
+  catch (e) { toast(e.message || 'ما قدرنا نشغّل التلاوة'); QA.on = false; }
+  qSet('last', { s: sn, a });
+  qaSync();
 }
 
 // ---------- حفظ السورة عالتلفون (بلا نت بعدها) ----------
