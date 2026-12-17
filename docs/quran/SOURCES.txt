@@ -1,0 +1,9 @@
+Quran text (quran.json) and page of every ayah:
+  King Fahd Glorious Quran Printing Complex (KFGQPC) — Hafs Uthmanic data v18
+  https://qurancomplex.gov.sa/en/techquran/dev/  (via github.com/thetruetruth/quran-data-kfgqpc)
+  Cross-checked letter by letter against quranenc.com (quran-json 3.1.2): identical letters in all
+  6236 ayahs except 2:72, where v18 fixed a word that the older text split in two.
+Font (fonts/hafs.18.woff2): KFGQPC Uthmanic Hafs v18, by KFGQPC (free use, unmodified).
+Words on each line (pages.json): Madani 604-page layout from Quran.com (QPC v2) via
+  github.com/zonetecde/mushaf-layout; every ayah is on the same page as in the KFGQPC data.
+Built with tools/build-mushaf.py (stops if any check fails).

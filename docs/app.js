@@ -924,6 +924,7 @@ async function route() {
     let qm;
     if (h === 'quran') return await renderQuran();
     if ((qm = h.match(/^quran-(\d+)(?:-(\d+))?$/))) return await renderSurah(+qm[1], +(qm[2] || 1));
+    if ((qm = h.match(/^tasmee3p-(\d+)$/))) return await renderTasmee3(0, 0, +qm[1]);
     if ((qm = h.match(/^tasmee3(?:-(\d+)-(\d+))?$/))) return await renderTasmee3(qm[1] ? +qm[1] : 0, +(qm[2] || 1));
     if (h === 'qibla') return renderQibla();
     if ((h === 'friends' || h === 'settings') && !navigator.onLine) return renderNeedNet(h === 'friends' ? '🤝 الأصحاب' : '⚙️ الإعدادات');
