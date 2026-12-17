@@ -17,29 +17,51 @@ import html, json, os, re, subprocess, sys, urllib.request, wave, zipfile
 from urllib.parse import urljoin
 
 page_url, rid, out, quran_path = sys.argv[1:5]
+expect_sha = (sys.argv[5] if len(sys.argv) > 5 else '').strip().lower()
 os.makedirs(out, exist_ok=True)
 Q = json.load(open(quran_path, encoding='utf-8'))
 COUNTS = [len(s['v']) for s in Q]
-UA = {'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36'}
+UA = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36',
+      'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+      'Accept-Language': 'ar,en;q=0.8'}
+
+class LogRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        print(f'  redirect {code}: {newurl}')
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+opener = urllib.request.build_opener(LogRedirect)
 
 def get(url):
-    return urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=60).read().decode('utf-8', 'replace')
+    r = opener.open(urllib.request.Request(url, headers=UA), timeout=60)
+    print('  final url:', r.geturl(), r.status)
+    return r.geturl(), r.read().decode('utf-8', 'replace')
 
-# 1) find archive links on the page
-page = get(page_url)
+# 1) find the page (Arabic page first, then other forms of the same address)
+slug = page_url.rstrip('/').split('/')[-1]
+tries = [page_url, page_url.rstrip('/'), f'https://qurancomplex.gov.sa/{slug}/?lang=ar',
+         f'https://qurancomplex.gov.sa/ar/{slug}/', f'https://qurancomplex.gov.sa/en/{slug}/']
+page = None
+for u in tries:
+    print('trying', u)
+    try: page_url, page = get(u); break
+    except Exception as e: print('  failed:', e)
+if page is None: sys.exit('could not open the reciter page (send the log to Claude)')
+
 links = []
 for m in re.finditer(r'<a\b[^>]*href="([^"]+)"[^>]*>(.*?)</a>', page, re.S | re.I):
-    href, text = html.unescape(m.group(1)), re.sub(r'<[^>]+>', ' ', m.group(2))
-    ctx = re.sub(r'<[^>]+>', ' ', page[max(0, m.start() - 400):m.start()])
-    if re.search(r'\.(zip|rar|7z)(\?|$)', href, re.I):
-        links.append((urljoin(page_url, href), ' '.join(text.split()), ' '.join(ctx.split())[-120:]))
-print('archive links found:')
+    href, text = html.unescape(m.group(1)), ' '.join(re.sub(r'<[^>]+>', ' ', m.group(2)).split())
+    ctx = ' '.join(re.sub(r'<[^>]+>', ' ', page[max(0, m.start() - 400):m.start()]).split())
+    if re.search(r'\.(zip|rar|7z)(\?|$)|download|/dl/|uploads', href, re.I) or 'تحميل' in text:
+        links.append((urljoin(page_url, href), text, ctx[-80:]))
+print('download-like links found:')
 for l in links: print('  ', l)
 def is_ayat(l):
     url, text, ctx = l
-    return 'آيات' in text or 'آيات' in ctx[-60:] or re.search(r'ay(a|ah|at)', url, re.I)
-cands = [l for l in links if is_ayat(l)] or links
-if not cands: sys.exit('no archive link found on the page — send the log to Claude')
+    return 'آيات' in text or re.search(r'ay(a|ah|at)', url, re.I) or ('آيات' in ctx[-30:] and 'سور' not in ctx[-15:])
+cands = [l for l in links if is_ayat(l) and re.search(r'\.(zip|rar|7z)(\?|$)', l[0], re.I)] or [l for l in links if is_ayat(l)]
+if not cands:
+    print(page[:3000])
+    sys.exit('no archive link found on the page — send the log to Claude')
 url = cands[0][0]
 print('using:', url)
 
@@ -47,6 +69,14 @@ print('using:', url)
 arc = os.path.join(out, 'src.zip')
 subprocess.run(['curl', '-fL', '--retry', '5', '--retry-delay', '5', '-A', UA['User-Agent'], '-o', arc, url], check=True)
 src = os.path.join(out, 'src'); os.makedirs(src, exist_ok=True)
+if expect_sha:
+    import hashlib
+    h = hashlib.sha256()
+    with open(arc, 'rb') as f:
+        for chunk in iter(lambda: f.read(1 << 20), b''): h.update(chunk)
+    got = h.hexdigest().lower()
+    print('sha256', got, 'expected', expect_sha)
+    if got != expect_sha: sys.exit('downloaded file does not match the Complex fingerprint (SHA-256)')
 zipfile.ZipFile(arc).extractall(src)
 os.remove(arc)
 files = {}
