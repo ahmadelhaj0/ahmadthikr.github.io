@@ -19,7 +19,16 @@ import android.os.IBinder;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.util.Log;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.List;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -47,7 +56,7 @@ public class QuranAudioService extends Service {
     static volatile Listener listener;
     static volatile QuranAudioService instance;
 
-    static class Item { String url, title; int startMs; }
+    static class Item { String url, title; int startMs; volatile File cached; volatile boolean dlFailed; }
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final List<Item> items = new ArrayList<>();
@@ -58,6 +67,12 @@ public class QuranAudioService extends Service {
     private WifiManager.WifiLock wifiLock;
     private AudioManager am;
     private AudioFocusRequest focusReq;
+    // تنزيل الآيات الجاية مسبقاً عالتلفون: إذا النت بطيء، ما بيعلّق الصوت بنصّ الآية
+    private ExecutorService dl;
+    private final Set<Integer> dlBusy = new HashSet<>();
+    private int gen = 0;          // بيتغيّر مع كل لائحة جديدة، ليتجاهل التنزيلات القديمة
+    private int retries = 0;      // إعادة محاولة للآية نفسها قبل ما نقول إنّو المصدر خربان
+    static final int AHEAD = 5;
 
     @Override public IBinder onBind(Intent i) { return null; }
 
@@ -89,6 +104,7 @@ public class QuranAudioService extends Service {
                     it.startMs = o.optInt("startMs", 0);
                     items.add(it);
                 }
+                gen++; dlBusy.clear(); retries = 0; clearCache();
                 subtitle = intent.getStringExtra("subtitle") == null ? "" : intent.getStringExtra("subtitle");
                 startAt(intent.getIntExtra("index", 0));
             } catch (Exception e) {
@@ -129,10 +145,10 @@ public class QuranAudioService extends Service {
         final MediaPlayer mp = make();
         cur = mp;
         try {
-            mp.setDataSource(items.get(i).url);
+            mp.setDataSource(srcOf(items.get(i)));
             mp.setOnPreparedListener(p -> {
                 if (p != cur) return;
-                curReady = true;
+                curReady = true; retries = 0;
                 int st = items.get(index).startMs;
                 if (st > 0) p.seekTo(st);
                 p.start();
@@ -144,6 +160,7 @@ public class QuranAudioService extends Service {
         } catch (Exception e) { fail(i, e); }
         updateNotif();
         tick();
+        prefetch();
     }
 
     private void wire(MediaPlayer mp) {
@@ -155,6 +172,7 @@ public class QuranAudioService extends Service {
                 release(old);
                 emitItem(); updateNotif();
                 prepareNext();
+                prefetch();
             } else if (index + 1 < items.size()) {
                 startAt(index + 1);   // ما لحق يتحضّر: منبلّش عادي
             } else {
@@ -171,11 +189,14 @@ public class QuranAudioService extends Service {
 
     private void prepareNext() {
         final int ni = index + 1;
-        if (ni >= items.size() || cur == null) return;
+        if (ni >= items.size() || cur == null || next != null) return;
+        Item it = items.get(ni);
+        // إذا عم يتنزّل هلّق، منستنّاه (بيرجع بينادينا لمّا يخلص)
+        if (isRemote(it) && it.cached == null && !it.dlFailed && dlBusy.contains(ni)) return;
         final MediaPlayer mp = make();
         next = mp;
         try {
-            mp.setDataSource(items.get(ni).url);
+            mp.setDataSource(srcOf(it));
             wire(mp);
             mp.setOnPreparedListener(p -> {
                 if (p != next || cur == null) return;
@@ -187,6 +208,15 @@ public class QuranAudioService extends Service {
 
     private void fail(int i, Exception e) {
         Log.e(TAG, "play failed " + i, e);
+        // النت قطع لحظة؟ منرجع منجرّب نفس الآية مرّتين قبل ما نغيّر المصدر
+        if (retries < 2 && i >= 0 && i < items.size()) {
+            retries++;
+            final int g = gen;
+            release(cur); release(next); cur = null; next = null;
+            main.postDelayed(() -> { if (g == gen && !paused) startAt(i); }, 1500L * retries);
+            return;
+        }
+        retries = 0;
         Listener l = listener; if (l != null) l.onError(i, String.valueOf(e.getMessage()));
         stopAll();
     }
@@ -202,7 +232,9 @@ public class QuranAudioService extends Service {
     }
 
     void stopAll() {
+        gen++; dlBusy.clear();
         release(cur); release(next); cur = null; next = null; items.clear();
+        clearCache();
         if (wifiLock != null) try { wifiLock.release(); } catch (Throwable ignored) {}
         abandonFocus();
         emitState("stopped");
@@ -210,7 +242,65 @@ public class QuranAudioService extends Service {
         stopSelf();
     }
 
-    @Override public void onDestroy() { instance = null; release(cur); release(next); super.onDestroy(); }
+    @Override public void onDestroy() {
+        instance = null; release(cur); release(next);
+        if (dl != null) dl.shutdownNow();
+        super.onDestroy();
+    }
+
+    // ---------- تنزيل مسبق ----------
+    private static boolean isRemote(Item it) { return it.url != null && it.url.startsWith("http") && it.startMs == 0; }
+    private String srcOf(Item it) { File f = it.cached; return (f != null && f.length() > 0) ? f.getAbsolutePath() : it.url; }
+    private File cacheDir() { File d = new File(getCacheDir(), "qa"); d.mkdirs(); return d; }
+    private void clearCache() {
+        File[] fs = new File(getCacheDir(), "qa").listFiles();
+        if (fs != null) for (File f : fs) try { f.delete(); } catch (Throwable ignored) {}
+    }
+
+    private void prefetch() {
+        if (items.size() < 2) return;       // سورة كاملة بملف واحد: منشغّلها عادي
+        if (dl == null) dl = Executors.newFixedThreadPool(2);
+        final int g = gen;
+        for (int k = index; k < Math.min(items.size(), index + 1 + AHEAD); k++) {
+            final Item it = items.get(k);
+            if (!isRemote(it) || it.cached != null || it.dlFailed || dlBusy.contains(k)) continue;
+            dlBusy.add(k);
+            final int idx = k;
+            dl.execute(() -> {
+                File out = new File(cacheDir(), g + "_" + idx + ".mp3");
+                boolean ok = download(it.url, out);
+                main.post(() -> {
+                    if (g != gen) { out.delete(); return; }
+                    dlBusy.remove(idx);
+                    if (ok) it.cached = out; else it.dlFailed = true;
+                    if (idx == index + 1 && next == null && cur != null && curReady) prepareNext();
+                });
+            });
+        }
+    }
+
+    private static boolean download(String url, File out) {
+        File part = new File(out.getPath() + ".part");
+        for (int t = 0; t < 3; t++) {
+            HttpURLConnection c = null;
+            try {
+                c = (HttpURLConnection) new URL(url).openConnection();
+                c.setConnectTimeout(10000); c.setReadTimeout(20000);
+                c.setInstanceFollowRedirects(true);
+                if (c.getResponseCode() / 100 != 2) { if (c.getResponseCode() == 404) return false; throw new Exception("http " + c.getResponseCode()); }
+                try (InputStream in = c.getInputStream(); FileOutputStream fo = new FileOutputStream(part)) {
+                    byte[] b = new byte[32768]; int n;
+                    while ((n = in.read(b)) > 0) fo.write(b, 0, n);
+                }
+                if (part.length() > 1000 && part.renameTo(out)) return true;
+            } catch (Throwable e) {
+                Log.w(TAG, "prefetch " + url + " try " + t, e);
+                try { Thread.sleep(1000L * (t + 1)); } catch (InterruptedException ie) { return false; }
+            } finally { if (c != null) c.disconnect(); }
+        }
+        part.delete();
+        return false;
+    }
 
     // ---------- أحداث لـ JavaScript ----------
     private void emitItem() { Listener l = listener; if (l != null) l.onItem(index); }
