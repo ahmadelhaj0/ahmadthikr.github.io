@@ -23,6 +23,8 @@ import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
 import androidx.media3.exoplayer.DefaultLoadControl;
 import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
+import androidx.media3.extractor.DefaultExtractorsFactory;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
@@ -122,7 +124,12 @@ public class QuranAudioService extends Service {
         DefaultLoadControl lc = new DefaultLoadControl.Builder()
                 .setBufferDurationsMs(60000, 120000, 1500, 3000)
                 .build();
-        player = new ExoPlayer.Builder(this).setLoadControl(lc).build();
+        // السورة كاملة بملف واحد: منقفز لأوّل الآية بدقّة (ملفات mp3 بسرعة ثابتة)
+        DefaultExtractorsFactory ef = new DefaultExtractorsFactory().setConstantBitrateSeekingEnabled(true);
+        player = new ExoPlayer.Builder(this)
+                .setLoadControl(lc)
+                .setMediaSourceFactory(new DefaultMediaSourceFactory(this, ef))
+                .build();
         player.setAudioAttributes(new androidx.media3.common.AudioAttributes.Builder()
                 .setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_SPEECH).build(), false);
         player.setWakeMode(C.WAKE_MODE_NETWORK);   // بيخلّي التلفون والوايفاي صاحيين وقت التشغيل
