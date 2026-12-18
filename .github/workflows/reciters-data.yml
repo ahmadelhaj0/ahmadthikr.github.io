@@ -1,4 +1,4 @@
-# القرّاء: بيتأكّد إنّو روابط كل القرّاء شغّالة، وبيجيب توقيت الآيات لإسلام صبحي (mp3quran.net)
+# القرّاء: بيتأكّد إنّو روابط كل القرّاء شغّالة، وبيجيب السور الكاملة وتوقيت الآيات لكل القرّاء (mp3quran.net)
 # وبيحفظو بـ docs/quran/reciters.json. بيشتغل لحالو كل جمعة، والتطبيق بياخد آخر نسخة من الموقع.
 name: reciters-data
 on:
@@ -22,6 +22,6 @@ jobs:
         run: |
           git config user.name "github-actions"
           git config user.email "github-actions@users.noreply.github.com"
-          git add docs/quran/reciters.json
+          git add docs/quran/reciters.json docs/quran/timing-*.json
           git diff --cached --quiet || git commit -m "reciters data"
           git push
