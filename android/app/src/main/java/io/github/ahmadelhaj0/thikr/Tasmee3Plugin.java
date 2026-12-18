@@ -159,6 +159,23 @@ public class Tasmee3Plugin extends Plugin {
     // ---------- حفظ التلاوة عالتلفون ----------
     private File audioRoot() { File d = new File(getContext().getFilesDir(), "audio"); d.mkdirs(); return d; }
 
+    /** صورة للمشاركة (آية اليوم…): data = PNG base64 — بترجع رابط file:// بفولدر الـ cache */
+    @PluginMethod
+    public void saveShareImage(PluginCall call) {
+        String b64 = call.getString("data");
+        if (b64 == null) { call.reject("no data"); return; }
+        try {
+            byte[] bytes = android.util.Base64.decode(b64, android.util.Base64.DEFAULT);
+            File dir = new File(getContext().getCacheDir(), "share");
+            dir.mkdirs();
+            File f = new File(dir, "thikr.png");
+            try (FileOutputStream o = new FileOutputStream(f)) { o.write(bytes); }
+            JSObject r = new JSObject();
+            r.put("url", "file://" + f.getAbsolutePath());
+            call.resolve(r);
+        } catch (Exception e) { call.reject(String.valueOf(e.getMessage())); }
+    }
+
     @PluginMethod
     public void audioDir(PluginCall call) {
         JSObject o = new JSObject();
