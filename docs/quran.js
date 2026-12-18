@@ -88,8 +88,13 @@ const DL = () => qGet('dl', {});
 const localSrc = p => Capacitor.convertFileSrc(AUDIO_DIR + '/' + p);
 let AUDIO_DIR = '';
 // وين منبلّش بملف السورة الكاملة: الآية الأولى من أوّل الملف (مع الاستعاذة والبسملة)،
-// وغيرها قبل بداية الآية بشوي — هيك ما بتنقصّ أوّل كلمة إذا التوقيت أو القفز مش دقيق ١٠٠٪
-const tStart = (t, a) => (a === 1 || !t) ? 0 : Math.max(0, t[0] - 400) / 1000;
+// وغيرها قبل بداية الآية بشوي (لحدّ ٠٫٤ ثانية) — بس أبداً مش قبل ما تخلص الآية اللي قبلها،
+// يعني منبلّش بالسكتة اللي بين الآيتين: ما بتنقصّ أوّل كلمة، وما بتسمع شي من الآية اللي قبل
+function tStart(T, a) {
+  const t = T && T[a - 1]; if (a === 1 || !t) return 0;
+  const prevEnd = T[a - 2] ? T[a - 2][1] : 0;
+  return Math.max(0, prevEnd, t[0] - 400) / 1000;
+}
 // شو منشغّل لآية: { src, kind, start, end, timing, idx } أو { err }
 async function audioFor(rec, s, a, opts = {}) {
   // ١) محفوظة عالتلفون
@@ -98,7 +103,7 @@ async function audioFor(rec, s, a, opts = {}) {
     const L = p => opts.raw ? AUDIO_DIR + '/' + p : localSrc(p);
     if (d.kind === 'ayah') return { kind: 'ayah', src: L(`${rec.id}/${p3(s)}${p3(a)}.mp3`), idx: 'local' };
     const t = d.timing && d.timing[a - 1];
-    return { kind: d.kind, src: L(`${rec.id}/${p3(s)}.mp3`), start: tStart(t, a), end: t ? t[1] / 1000 : 0, timing: d.timing, idx: 'local' };
+    return { kind: d.kind, src: L(`${rec.id}/${p3(s)}.mp3`), start: tStart(d.timing, a), end: t ? t[1] / 1000 : 0, timing: d.timing, idx: 'local' };
   }
   let lastErr = 'ما قدرنا نشغّل الصوت — شيّك النت', skipped = 0;
   for (let i = 0; i < rec.src.length; i++) {
@@ -108,14 +113,14 @@ async function audioFor(rec, s, a, opts = {}) {
       const H = await loadJ(`hosted-${S.id}.json`);
       if (!H || !H.timing || !H.timing[s]) continue;
       const t = H.timing[s][a - 1] || [0, 0];
-      return { kind: 'timed', src: `${REL_DL}audio-${S.id}/${p3(s)}.mp3`, start: tStart(t, a), end: t[1] / 1000, timing: H.timing[s], idx: i };
+      return { kind: 'timed', src: `${REL_DL}audio-${S.id}/${p3(s)}.mp3`, start: tStart(H.timing[s], a), end: t[1] / 1000, timing: H.timing[s], idx: i };
     }
     if (S.t === 'timed') {
       const T = await timedData(S.key);
       if (!T) { lastErr = `صوت ${rec.n} لسّا مش جاهز`; continue; }
       if (!T.timing[s]) { lastErr = `سورة ${QURAN[s - 1].n} مش متوفّرة بصوت ${rec.n}`; continue; }
       const t = T.timing[s][a - 1] || [0, 0];
-      return { kind: 'timed', src: T.server + p3(s) + '.mp3', start: tStart(t, a), end: t[1] / 1000, timing: T.timing[s], idx: i };
+      return { kind: 'timed', src: T.server + p3(s) + '.mp3', start: tStart(T.timing[s], a), end: t[1] / 1000, timing: T.timing[s], idx: i };
     }
     if (S.t === 'surah') {
       const D = await loadRData(), Z = D && D.ouldZein;
