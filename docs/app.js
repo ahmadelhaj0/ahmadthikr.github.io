@@ -583,21 +583,49 @@ function badgesHtml(st) {
 }
 
 // ============ «في نسخة جديدة» (تطبيق الأندرويد) ============
-async function checkUpdate() {
+// منشيّك كل ما ينفتح التطبيق أو يرجع من الخلفية (مرّة بالساعة بالكتير).
+// المصدر الأوّل: version.json عالموقع (بيكتبو android-apk بعد كل نسخة)، والاحتياط: GitHub.
+async function latestRelease() {
+  try {
+    const r = await fetch(SITE_URL + 'version.json?t=' + Date.now(), { cache: 'no-store' });
+    if (r.ok) { const j = await r.json(); if (j && j.build) return { build: +j.build, v: String(j.v || ('1.' + j.build)), url: j.url || `https://github.com/${REPO}/releases/latest/download/thikr.apk` }; }
+  } catch {}
+  const r = await fetch(`https://api.github.com/repos/${REPO}/releases/latest`, { headers: { Accept: 'application/vnd.github+json' } });
+  if (!r.ok) return null;
+  const j = await r.json(), build = parseInt(String(j.tag_name).split('.').pop(), 10);
+  return build ? { build, v: String(j.tag_name).replace(/^v/, ''), url: `https://github.com/${REPO}/releases/latest/download/thikr.apk` } : null;
+}
+async function checkUpdate(force) {
   if (!NATIVE) return;
   try {
     const last = +localStorage.getItem('updChecked') || 0;
-    let rel = JSON.parse(localStorage.getItem('updRel') || 'null');
-    if (!rel || Date.now() - last > 6 * 36e5) {
-      const r = await fetch(`https://api.github.com/repos/${REPO}/releases/latest`, { headers: { Accept: 'application/vnd.github+json' } });
-      if (!r.ok) return;
-      const j = await r.json(); rel = { tag: j.tag_name, url: `https://github.com/${REPO}/releases/latest/download/thikr.apk` };
-      localStorage.setItem('updRel', JSON.stringify(rel)); localStorage.setItem('updChecked', String(Date.now()));
+    let rel = JSON.parse(localStorage.getItem('updRel2') || 'null');
+    if (force || !rel || Date.now() - last > 36e5) {
+      const x = await latestRelease();
+      if (x) { rel = x; localStorage.setItem('updRel2', JSON.stringify(rel)); localStorage.setItem('updChecked', String(Date.now())); }
     }
-    const info = await NP.App.getInfo();
-    const latest = parseInt(String(rel.tag).split('.').pop(), 10), mine = parseInt(info.build, 10);
-    if (latest > mine) { S.update = { v: String(rel.tag).replace(/^v/, ''), url: rel.url }; if ($('#banners')) renderBanners(); }
+    if (!rel) return;
+    const info = await NP.App.getInfo(), mine = parseInt(info.build, 10);
+    if (!(rel.build > mine)) { S.update = null; return; }
+    S.update = { v: rel.v, url: rel.url };
+    if ($('#banners')) renderBanners();
+    updatePopup();
   } catch (e) { console.error('update', e); }
+}
+// نافذة بتطلع لكل الناس — مرّة باليوم لكل نسخة، لحتى ينزّلوها
+function updatePopup() {
+  if (!S.update || document.getElementById('updMdl')) return;
+  let seen = {}; try { seen = JSON.parse(localStorage.getItem('updSeen') || '{}'); } catch {}
+  if (seen.v === S.update.v && Date.now() - seen.t < 864e5) return;
+  localStorage.setItem('updSeen', JSON.stringify({ v: S.update.v, t: Date.now() }));
+  const m = document.createElement('div'); m.id = 'updMdl'; m.className = 'upd-mdl';
+  m.innerHTML = `<div class="upd-box"><div style="font-size:44px">🆕</div><h3>في نسخة جديدة من ذِكر</h3>
+    <p>النسخة ${esc(S.update.v)} جاهزة، فيها تحسينات وتصليحات.<br>نزّلها وركّبها فوق القديمة — ما بيروح شي من حسابك ولا من أذكارك.</p>
+    <button class="btn" id="updGo">⬇️ نزّلها هلّق</button><button class="btn ghost" id="updLater" style="margin-top:8px">بعدين</button></div>`;
+  document.body.appendChild(m);
+  $('#updGo').onclick = () => { m.remove(); location.href = S.update.url; };
+  $('#updLater').onclick = () => m.remove();
+  m.onclick = e => { if (e.target === m) m.remove(); };
 }
 
 // ============ السبحة ============
@@ -1001,6 +1029,8 @@ async function renderUpcoming() {
 async function route() {
   if (!S.user) return;
   window.__booted = true;
+  // الشريط تحت لازم يكون موجود دايماً بعد الدخول
+  $('#nav').classList.remove('hidden'); document.body.classList.remove('kb');
   const h = location.hash.slice(1) || 'home';
   const tab = h.startsWith('read') ? 'read' : (h.startsWith('quran') || h.startsWith('tasmee3')) ? 'quran' : h;
   if (S.qio) { S.qio.disconnect(); S.qio = null; }
@@ -1031,12 +1061,22 @@ function renderNeedNet(title) {
   <div class="wrap pull"><div class="card empty">📶 هالصفحة بدها نت<br>بس الأذكار ومواقيت الصلاة شغّالين بلا نت.<br><br><a class="btn" href="#read-morning">افتح الأذكار</a></div></div>`;
 }
 addEventListener('hashchange', route);
-// وقت الكتابة منخبّي الشريط تحت (الكيبورد كان يطلّعو لفوق)
-const isField = el => el && el.matches && el.matches('input:not([type=checkbox]),textarea,select');
-document.addEventListener('focusin', e => { if (isField(e.target)) document.body.classList.add('kb'); });
-document.addEventListener('focusout', () => setTimeout(() => { if (!isField(document.activeElement)) document.body.classList.remove('kb'); }, 120));
+// الشريط تحت: بيتخبّى بس وقت الكيبورد مفتوح فعلاً وعم تكتب. أيّ شي تاني (قوائم الاختيار، الأزرار،
+// سكّرت الكيبورد بزرّ الرجوع…) بيرجع يبيّن لحالو.
+const isTyping = el => !!(el && el.matches && el.matches('textarea,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=button]):not([type=submit]):not([type=reset]):not([type=color]):not([type=file])'));
+let kbMaxH = 0;
+function kbCheck() {
+  const h = window.visualViewport ? visualViewport.height : innerHeight;
+  if (h > kbMaxH) kbMaxH = h;
+  document.body.classList.toggle('kb', isTyping(document.activeElement) && h < kbMaxH * 0.8);
+}
+document.addEventListener('focusin', () => { kbCheck(); setTimeout(kbCheck, 350); });
+document.addEventListener('focusout', () => setTimeout(kbCheck, 120));
+if (window.visualViewport) visualViewport.addEventListener('resize', kbCheck);
+addEventListener('resize', kbCheck);
+addEventListener('orientationchange', () => { kbMaxH = 0; setTimeout(kbCheck, 400); });
 addEventListener('beforeinstallprompt', e => { e.preventDefault(); S.deferredInstall = e; if ((location.hash || '#home') === '#home' && $('#banners')) renderBanners(); });
-document.addEventListener('visibilitychange', () => { if (!document.hidden && S.user && (location.hash || '#home') === '#home') route(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && S.user) { checkUpdate(); if ((location.hash || '#home') === '#home') route(); } });
 
 async function boot() {
   if (!NATIVE && 'serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
@@ -1051,7 +1091,7 @@ async function boot() {
       const c = JSON.parse(localStorage.getItem('cache:me') || 'null');
       if (!e.offline || !c) throw e;
       S.user = c.user; S.stats = c.stats;
-      $('#nav').classList.remove('hidden'); nativeSchedule(); return route();
+      $('#nav').classList.remove('hidden'); nativeSchedule(); route(); return checkUpdate();
     }
     await withTimeout(takeWidgetCompletions(), 4000);
     flushQueue();

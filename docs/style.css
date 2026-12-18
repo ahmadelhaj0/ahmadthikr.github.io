@@ -297,3 +297,10 @@ body.kb{padding-bottom:0}
 .daycard .t-act{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin-top:12px}
 [data-theme=dark] .daycard .t-occ{background:#2a2a1c;border-color:#47432a}
 [data-theme=dark] .daycard .t-occ b{color:var(--gold2)}
+
+/* نافذة «في نسخة جديدة» */
+.upd-mdl{position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:60;display:flex;align-items:center;justify-content:center;padding:20px}
+.upd-box{background:var(--card,#fff);border-radius:20px;padding:24px 20px;max-width:360px;width:100%;text-align:center;box-shadow:0 10px 40px rgba(0,0,0,.25)}
+.upd-box h3{margin:6px 0 8px}
+.upd-box p{color:var(--muted);line-height:1.8;margin:0 0 16px;font-size:15px}
+.upd-box .btn{width:100%}
