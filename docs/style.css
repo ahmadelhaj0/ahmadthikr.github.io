@@ -214,15 +214,15 @@ body.kb{padding-bottom:0}
 .qname{font-family:'Amiri Quran',Amiri,serif;font-size:20px;flex:1}
 .qmeta{font-size:12px;color:var(--muted)}
 .mushaf{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:16px 14px;margin-top:12px;box-shadow:var(--shadow)}
-.basmala{text-align:center;font-family:'Amiri Quran',Amiri,serif;font-size:24px;color:var(--green);margin:4px 0 12px}
-.qtext{font-family:'Amiri Quran',Amiri,serif;font-size:calc(var(--dk-fs,21px) + 3px);line-height:2.3;text-align:justify;margin:0}
+.basmala{text-align:center;font-family:'KFGQPC Hafs','Amiri Quran',serif;font-size:24px;color:var(--green);margin:4px 0 12px}
+.qtext{font-family:'KFGQPC Hafs','Amiri Quran',serif;font-size:calc(var(--dk-fs,21px) + 3px);line-height:2.3;text-align:justify;margin:0}
 .ayah{cursor:pointer;border-radius:8px;transition:background .3s}
 .ayah:active{background:var(--soft)}
 .ayah.marked{background:rgba(201,162,74,.22)}
 .ayah.playing{background:rgba(31,138,91,.18)}
 .ayah.flash{animation:fl 1.6s}
 @keyframes fl{0%,60%{background:rgba(201,162,74,.45)}100%{background:transparent}}
-.anum{color:var(--gold);font-size:.85em;white-space:nowrap}
+.anum{font-family:'Amiri Quran',Amiri,serif;color:var(--gold);font-size:.85em;white-space:nowrap}
 .qsheet{position:fixed;inset:0;background:rgba(0,0,0,.35);z-index:40;display:flex;align-items:flex-end}
 .qsheet-in{background:var(--card);width:100%;border-radius:22px 22px 0 0;padding:18px 16px calc(18px + env(safe-area-inset-bottom))}
 /* التسميع */
