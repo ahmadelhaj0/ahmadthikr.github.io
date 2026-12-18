@@ -14,8 +14,8 @@ await check('husary', 'https://cdn.islamic.network/quran/audio/128/ar.husary/1.m
 await check('minshawi', 'https://cdn.islamic.network/quran/audio/128/ar.minshawi/1.mp3');
 await check('abdulbasit', 'https://everyayah.com/data/Abdul_Basit_Murattal_192kbps/001001.mp3');
 await check('abdulbasit-last', 'https://everyayah.com/data/Abdul_Basit_Murattal_192kbps/114006.mp3');
-await check('shatri', 'https://everyayah.com/data/Abu_Bakr_Ash-Shaatree_128kbps/001001.mp3');
-await check('shatri-last', 'https://everyayah.com/data/Abu_Bakr_Ash-Shaatree_128kbps/114006.mp3');
+await check('shatri', 'https://cdn.islamic.network/quran/audio/128/ar.shaatree/1.mp3');
+await check('shatri-last', 'https://cdn.islamic.network/quran/audio/128/ar.shaatree/6236.mp3');
 await check('ayyoub', 'https://everyayah.com/data/Muhammad_Ayyoub_128kbps/001001.mp3');
 await check('ayyoub-last', 'https://everyayah.com/data/Muhammad_Ayyoub_128kbps/114006.mp3');
 // المصادر الاحتياطية
@@ -23,7 +23,7 @@ await check('alafasy-2', 'https://everyayah.com/data/Alafasy_128kbps/001001.mp3'
 await check('husary-2', 'https://everyayah.com/data/Husary_128kbps/001001.mp3', true);
 await check('minshawi-2', 'https://everyayah.com/data/Minshawy_Murattal_128kbps/001001.mp3', true);
 await check('abdulbasit-2', 'https://cdn.islamic.network/quran/audio/192/ar.abdulbasitmurattal/1.mp3', true);
-await check('shatri-2', 'https://cdn.islamic.network/quran/audio/128/ar.shaatree/1.mp3', true);
+await check('shatri-2', 'https://everyayah.com/data/Abu_Bakr_Ash-Shaatree_128kbps/001001.mp3', true);
 await check('ayyoub-2', 'https://cdn.islamic.network/quran/audio/128/ar.muhammadayyoub/1.mp3', true);
 // نسختنا على GitHub (إذا معمولة)
 for (const f of fs.readdirSync('docs/quran').filter(n => /^hosted-.+\.json$/.test(n))) {
