@@ -11,32 +11,28 @@ import android.content.pm.ServiceInfo;
 import android.media.AudioAttributes;
 import android.media.AudioFocusRequest;
 import android.media.AudioManager;
-import android.media.MediaPlayer;
-import android.net.wifi.WifiManager;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
-import android.os.PowerManager;
 import android.util.Log;
+import androidx.media3.common.C;
+import androidx.media3.common.MediaItem;
+import androidx.media3.common.PlaybackException;
+import androidx.media3.common.Player;
+import androidx.media3.exoplayer.DefaultLoadControl;
+import androidx.media3.exoplayer.ExoPlayer;
 import java.io.File;
-import java.io.FileOutputStream;
-import java.io.InputStream;
-import java.net.HttpURLConnection;
-import java.net.URL;
 import java.util.ArrayList;
-import java.util.HashSet;
-import java.util.Set;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.List;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
 /**
  * التلاوة بالخلفية: بتضلّ شغّالة لو طفيت الشاشة أو طلعت من التطبيق.
- * Foreground service مع إشعار فيه «إيقاف مؤقّت» و«إيقاف».
- * مشغّلين (MediaPlayer): الآية الجاية بتتحضّر وبتبلّش لحالها بلا وقفة (setNextMediaPlayer).
+ * منستعمل ExoPlayer (نفس مشغّل يوتيوب): بيشغّل الآيات ورا بعض كلائحة وحدة،
+ * بيحضّر الجايين من قبل (لحدّ دقيقتين)، فما في تقطيش لا بآخر الآية ولا إذا النت بطّأ.
  */
 public class QuranAudioService extends Service {
 
@@ -56,23 +52,17 @@ public class QuranAudioService extends Service {
     static volatile Listener listener;
     static volatile QuranAudioService instance;
 
-    static class Item { String url, title; int startMs; volatile File cached; volatile boolean dlFailed; }
+    static class Item { String url, title; int startMs; }
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final List<Item> items = new ArrayList<>();
     private int index = 0;
-    private MediaPlayer cur, next;
-    private boolean curReady = false, paused = false;
+    private ExoPlayer player;
+    private boolean paused = false;
+    private int retries = 0;
     private String subtitle = "";
-    private WifiManager.WifiLock wifiLock;
     private AudioManager am;
     private AudioFocusRequest focusReq;
-    // تنزيل الآيات الجاية مسبقاً عالتلفون: إذا النت بطيء، ما بيعلّق الصوت بنصّ الآية
-    private ExecutorService dl;
-    private final Set<Integer> dlBusy = new HashSet<>();
-    private int gen = 0;          // بيتغيّر مع كل لائحة جديدة، ليتجاهل التنزيلات القديمة
-    private int retries = 0;      // إعادة محاولة للآية نفسها قبل ما نقول إنّو المصدر خربان
-    static final int AHEAD = 5;
 
     @Override public IBinder onBind(Intent i) { return null; }
 
@@ -81,10 +71,6 @@ public class QuranAudioService extends Service {
         super.onCreate();
         instance = this;
         am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
-        try {
-            WifiManager wm = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
-            if (wm != null) { wifiLock = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "thikr:audio"); wifiLock.setReferenceCounted(false); }
-        } catch (Throwable ignored) {}
     }
 
     @Override
@@ -104,9 +90,9 @@ public class QuranAudioService extends Service {
                     it.startMs = o.optInt("startMs", 0);
                     items.add(it);
                 }
-                gen++; dlBusy.clear(); retries = 0; clearCache();
                 subtitle = intent.getStringExtra("subtitle") == null ? "" : intent.getStringExtra("subtitle");
-                startAt(intent.getIntExtra("index", 0));
+                retries = 0;
+                startAt(intent.getIntExtra("index", 0), -1);
             } catch (Exception e) {
                 Log.e(TAG, "bad playlist", e);
                 stopAll();
@@ -125,95 +111,62 @@ public class QuranAudioService extends Service {
     }
 
     // ---------- التشغيل ----------
-    private MediaPlayer make() {
-        MediaPlayer mp = new MediaPlayer();
-        mp.setAudioAttributes(new AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_MEDIA)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build());
-        mp.setWakeMode(getApplicationContext(), PowerManager.PARTIAL_WAKE_LOCK);
-        return mp;
+    private static Uri uriOf(String url) {
+        if (url.startsWith("/")) return Uri.fromFile(new File(url));   // ملف محفوظ عالتلفون
+        return Uri.parse(url);
     }
 
-    private void release(MediaPlayer mp) { if (mp != null) try { mp.reset(); mp.release(); } catch (Throwable ignored) {} }
-
-    private void startAt(int i) {
-        release(cur); release(next); cur = null; next = null;
-        if (i < 0 || i >= items.size()) { stopAll(); return; }
-        index = i; paused = false; curReady = false;
-        requestFocus();
-        if (wifiLock != null) try { wifiLock.acquire(); } catch (Throwable ignored) {}
-        final MediaPlayer mp = make();
-        cur = mp;
-        try {
-            mp.setDataSource(srcOf(items.get(i)));
-            mp.setOnPreparedListener(p -> {
-                if (p != cur) return;
-                curReady = true; retries = 0;
-                int st = items.get(index).startMs;
-                if (st > 0) p.seekTo(st);
-                p.start();
-                emitItem(); emitState("playing"); updateNotif();
-                prepareNext();
-            });
-            wire(mp);
-            mp.prepareAsync();
-        } catch (Exception e) { fail(i, e); }
-        updateNotif();
-        tick();
-        prefetch();
-    }
-
-    private void wire(MediaPlayer mp) {
-        mp.setOnCompletionListener(p -> {
-            if (p != cur) return;
-            if (next != null) {
-                // التالي بلّش لحالو (setNextMediaPlayer)
-                MediaPlayer old = cur; cur = next; next = null; index++;
-                release(old);
+    private ExoPlayer ensurePlayer() {
+        if (player != null) return player;
+        // منحضّر لقدّام كتير (دقيقتين): إذا النت بطّأ، الآيات الجايين بيكونو جاهزين
+        DefaultLoadControl lc = new DefaultLoadControl.Builder()
+                .setBufferDurationsMs(60000, 120000, 1500, 3000)
+                .build();
+        player = new ExoPlayer.Builder(this).setLoadControl(lc).build();
+        player.setAudioAttributes(new androidx.media3.common.AudioAttributes.Builder()
+                .setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_SPEECH).build(), false);
+        player.setWakeMode(C.WAKE_MODE_NETWORK);   // بيخلّي التلفون والوايفاي صاحيين وقت التشغيل
+        player.addListener(new Player.Listener() {
+            @Override public void onMediaItemTransition(MediaItem mi, int reason) {
+                if (player == null) return;
+                index = player.getCurrentMediaItemIndex();
                 emitItem(); updateNotif();
-                prepareNext();
-                prefetch();
-            } else if (index + 1 < items.size()) {
-                startAt(index + 1);   // ما لحق يتحضّر: منبلّش عادي
-            } else {
-                emitState("ended");
-                stopAll();
+            }
+            @Override public void onPlaybackStateChanged(int st) {
+                if (st == Player.STATE_READY) retries = 0;
+                if (st == Player.STATE_ENDED) { emitState("ended"); stopAll(); }
+            }
+            @Override public void onPlayerError(PlaybackException e) {
+                int i = player == null ? index : player.getCurrentMediaItemIndex();
+                long pos = player == null ? 0 : player.getCurrentPosition();
+                fail(i, pos, e);
             }
         });
-        mp.setOnErrorListener((p, what, extra) -> {
-            if (p == cur) fail(index, new Exception("media error " + what + "/" + extra));
-            else if (p == next) { release(next); next = null; }
-            return true;
-        });
+        return player;
     }
 
-    private void prepareNext() {
-        final int ni = index + 1;
-        if (ni >= items.size() || cur == null || next != null) return;
-        Item it = items.get(ni);
-        // إذا عم يتنزّل هلّق، منستنّاه (بيرجع بينادينا لمّا يخلص)
-        if (isRemote(it) && it.cached == null && !it.dlFailed && dlBusy.contains(ni)) return;
-        final MediaPlayer mp = make();
-        next = mp;
-        try {
-            mp.setDataSource(srcOf(it));
-            wire(mp);
-            mp.setOnPreparedListener(p -> {
-                if (p != next || cur == null) return;
-                try { cur.setNextMediaPlayer(p); } catch (Throwable t) { Log.w(TAG, "setNext", t); }
-            });
-            mp.prepareAsync();
-        } catch (Exception e) { release(mp); next = null; }
+    private void startAt(int i, long posMs) {
+        if (i < 0 || i >= items.size()) { stopAll(); return; }
+        index = i; paused = false;
+        requestFocus();
+        ExoPlayer p = ensurePlayer();
+        List<MediaItem> list = new ArrayList<>();
+        for (Item it : items) list.add(MediaItem.fromUri(uriOf(it.url)));
+        long start = posMs >= 0 ? posMs : items.get(i).startMs;
+        p.setMediaItems(list, i, start);
+        p.prepare();
+        p.play();
+        emitItem(); emitState("playing"); updateNotif();
+        tick();
     }
 
-    private void fail(int i, Exception e) {
+    private void fail(int i, long pos, Exception e) {
         Log.e(TAG, "play failed " + i, e);
-        // النت قطع لحظة؟ منرجع منجرّب نفس الآية مرّتين قبل ما نغيّر المصدر
+        // النت قطع لحظة؟ منرجع منكمّل من نفس المحلّ مرّتين قبل ما نقول إنّو المصدر خربان
         if (retries < 2 && i >= 0 && i < items.size()) {
             retries++;
-            final int g = gen;
-            release(cur); release(next); cur = null; next = null;
-            main.postDelayed(() -> { if (g == gen && !paused) startAt(i); }, 1500L * retries);
+            final int at = i; final long ps = pos;
+            main.postDelayed(() -> { if (player != null && !paused) startAt(at, ps); }, 1500L * retries);
             return;
         }
         retries = 0;
@@ -222,20 +175,19 @@ public class QuranAudioService extends Service {
     }
 
     private void pause() {
-        if (cur != null && curReady) try { cur.pause(); } catch (Throwable ignored) {}
+        if (player != null) try { player.pause(); } catch (Throwable ignored) {}
         paused = true; emitState("paused"); updateNotif();
     }
 
     private void resume() {
-        if (cur != null && curReady) { requestFocus(); try { cur.start(); } catch (Throwable ignored) {} }
+        if (player != null) { requestFocus(); try { player.play(); } catch (Throwable ignored) {} }
         paused = false; emitState("playing"); updateNotif(); tick();
     }
 
     void stopAll() {
-        gen++; dlBusy.clear();
-        release(cur); release(next); cur = null; next = null; items.clear();
-        clearCache();
-        if (wifiLock != null) try { wifiLock.release(); } catch (Throwable ignored) {}
+        main.removeCallbacksAndMessages(null);
+        if (player != null) { try { player.release(); } catch (Throwable ignored) {} player = null; }
+        items.clear();
         abandonFocus();
         emitState("stopped");
         try { stopForeground(true); } catch (Throwable ignored) {}
@@ -243,63 +195,9 @@ public class QuranAudioService extends Service {
     }
 
     @Override public void onDestroy() {
-        instance = null; release(cur); release(next);
-        if (dl != null) dl.shutdownNow();
+        instance = null;
+        if (player != null) { try { player.release(); } catch (Throwable ignored) {} player = null; }
         super.onDestroy();
-    }
-
-    // ---------- تنزيل مسبق ----------
-    private static boolean isRemote(Item it) { return it.url != null && it.url.startsWith("http") && it.startMs == 0; }
-    private String srcOf(Item it) { File f = it.cached; return (f != null && f.length() > 0) ? f.getAbsolutePath() : it.url; }
-    private File cacheDir() { File d = new File(getCacheDir(), "qa"); d.mkdirs(); return d; }
-    private void clearCache() {
-        File[] fs = new File(getCacheDir(), "qa").listFiles();
-        if (fs != null) for (File f : fs) try { f.delete(); } catch (Throwable ignored) {}
-    }
-
-    private void prefetch() {
-        if (items.size() < 2) return;       // سورة كاملة بملف واحد: منشغّلها عادي
-        if (dl == null) dl = Executors.newFixedThreadPool(2);
-        final int g = gen;
-        for (int k = index; k < Math.min(items.size(), index + 1 + AHEAD); k++) {
-            final Item it = items.get(k);
-            if (!isRemote(it) || it.cached != null || it.dlFailed || dlBusy.contains(k)) continue;
-            dlBusy.add(k);
-            final int idx = k;
-            dl.execute(() -> {
-                File out = new File(cacheDir(), g + "_" + idx + ".mp3");
-                boolean ok = download(it.url, out);
-                main.post(() -> {
-                    if (g != gen) { out.delete(); return; }
-                    dlBusy.remove(idx);
-                    if (ok) it.cached = out; else it.dlFailed = true;
-                    if (idx == index + 1 && next == null && cur != null && curReady) prepareNext();
-                });
-            });
-        }
-    }
-
-    private static boolean download(String url, File out) {
-        File part = new File(out.getPath() + ".part");
-        for (int t = 0; t < 3; t++) {
-            HttpURLConnection c = null;
-            try {
-                c = (HttpURLConnection) new URL(url).openConnection();
-                c.setConnectTimeout(10000); c.setReadTimeout(20000);
-                c.setInstanceFollowRedirects(true);
-                if (c.getResponseCode() / 100 != 2) { if (c.getResponseCode() == 404) return false; throw new Exception("http " + c.getResponseCode()); }
-                try (InputStream in = c.getInputStream(); FileOutputStream fo = new FileOutputStream(part)) {
-                    byte[] b = new byte[32768]; int n;
-                    while ((n = in.read(b)) > 0) fo.write(b, 0, n);
-                }
-                if (part.length() > 1000 && part.renameTo(out)) return true;
-            } catch (Throwable e) {
-                Log.w(TAG, "prefetch " + url + " try " + t, e);
-                try { Thread.sleep(1000L * (t + 1)); } catch (InterruptedException ie) { return false; }
-            } finally { if (c != null) c.disconnect(); }
-        }
-        part.delete();
-        return false;
     }
 
     // ---------- أحداث لـ JavaScript ----------
@@ -311,8 +209,8 @@ public class QuranAudioService extends Service {
     }
     private final Runnable ticker = new Runnable() {
         @Override public void run() {
-            if (cur == null || paused) return;
-            try { if (curReady && cur.isPlaying()) { Listener l = listener; if (l != null) l.onProgress(index, cur.getCurrentPosition()); } } catch (Throwable ignored) {}
+            if (player == null || paused) return;
+            try { if (player.isPlaying()) { Listener l = listener; if (l != null) l.onProgress(index, (int) player.getCurrentPosition()); } } catch (Throwable ignored) {}
             main.postDelayed(this, 500);
         }
     };
