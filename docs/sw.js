@@ -1,5 +1,5 @@
 // Service Worker — تشغيل بدون نت + استقبال الإشعارات
-const CACHE = 'thikr-v11';
+const CACHE = 'thikr-v12';
 const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'adhkar.js', 'quran.js', 'daily.js', 'fonts/amiri-quran-arabic-400-normal.woff2', 'fonts/hafs.18.woff2', 'quran/quran.json', 'quran/pages.json', 'config.js', 'vendor/adhan.js', 'vendor/supabase.js', 'vendor/capacitor.js', 'icons/badge-96.png', 'manifest.json', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL))); self.skipWaiting(); });

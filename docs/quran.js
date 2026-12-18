@@ -46,14 +46,17 @@ const SITE_Q = 'https://ahmadelhaj0.github.io/ahmadthikr.github.io/quran/';
 const REL_DL = 'https://github.com/ahmadelhaj0/ahmadthikr.github.io/releases/download/';
 const IN = (br, id) => ({ t: 'ayah', url: (s, a, g) => `https://cdn.islamic.network/quran/audio/${br}/${id}/${g}.mp3` });
 const EA = folder => ({ t: 'ayah', url: (s, a) => `https://everyayah.com/data/${folder}/${p3(s)}${p3(a)}.mp3` });
+// أوّل مصدر لكل قارئ: السورة كاملة بملف واحد + توقيت كل آية (mp3quran.net).
+// ملف واحد = ما في انتقال بين الآيات أبداً، فما في ولا تقطيشة. ملفات الآيات بتضلّ احتياط.
+const TM = key => ({ t: 'timed', key });
 const RECITERS = [
-  { id: 'ar.alafasy', n: 'مشاري العفاسي', src: [IN(128, 'ar.alafasy'), EA('Alafasy_128kbps')] },
-  { id: 'ar.husary', n: 'محمود خليل الحصري', src: [IN(128, 'ar.husary'), EA('Husary_128kbps')] },
-  { id: 'ar.minshawi', n: 'محمد صدّيق المنشاوي', src: [IN(128, 'ar.minshawi'), EA('Minshawy_Murattal_128kbps')] },
-  { id: 'ar.abdulbasit', n: 'عبد الباسط عبد الصمد', src: [EA('Abdul_Basit_Murattal_192kbps'), IN(192, 'ar.abdulbasitmurattal')] },
-  { id: 'shatri', n: 'أبو بكر الشاطري', src: [IN(128, 'ar.shaatree'), EA('Abu_Bakr_Ash-Shaatree_128kbps')] },
-  { id: 'ayyoub', n: 'محمد أيوب', src: [{ t: 'hosted', id: 'ayyoub' }, EA('Muhammad_Ayyoub_128kbps'), IN(128, 'ar.muhammadayyoub')] },
-  { id: 'islamsobhi', n: 'إسلام صبحي', src: [{ t: 'timed' }] },
+  { id: 'ar.alafasy', n: 'مشاري العفاسي', src: [TM('alafasy'), IN(128, 'ar.alafasy'), EA('Alafasy_128kbps')] },
+  { id: 'ar.husary', n: 'محمود خليل الحصري', src: [TM('husary'), IN(128, 'ar.husary'), EA('Husary_128kbps')] },
+  { id: 'ar.minshawi', n: 'محمد صدّيق المنشاوي', src: [TM('minshawi'), IN(128, 'ar.minshawi'), EA('Minshawy_Murattal_128kbps')] },
+  { id: 'ar.abdulbasit', n: 'عبد الباسط عبد الصمد', src: [TM('abdulbasit'), EA('Abdul_Basit_Murattal_192kbps'), IN(192, 'ar.abdulbasitmurattal')] },
+  { id: 'shatri', n: 'أبو بكر الشاطري', src: [TM('shatri'), IN(128, 'ar.shaatree'), EA('Abu_Bakr_Ash-Shaatree_128kbps')] },
+  { id: 'ayyoub', n: 'محمد أيوب', src: [TM('ayyoub'), { t: 'hosted', id: 'ayyoub' }, EA('Muhammad_Ayyoub_128kbps'), IN(128, 'ar.muhammadayyoub')] },
+  { id: 'islamsobhi', n: 'إسلام صبحي', src: [TM('islamsobhi')] },
   { id: 'ouldzein', n: 'محمد سالم ولد زين (رواية قالون)', src: [{ t: 'surah' }] },
 ];
 const recNow = () => RECITERS.find(r => r.id === qGet('rec', 'ar.alafasy')) || RECITERS[0];
@@ -68,6 +71,14 @@ async function loadJ(name) {
   return (JCACHE[name] = d);
 }
 const loadRData = () => loadJ('reciters.json');
+// السورة كاملة + توقيت الآيات لقارئ: { server, surahs, timing } أو null
+async function timedData(key) {
+  const D = await loadRData(); if (!D) return null;
+  const info = D.timed && D.timed[key];
+  if (info) { const T = await loadJ(`timing-${key}.json`); return T && T.timing ? { server: info.server, surahs: info.surahs, timing: T.timing } : null; }
+  if (key === 'islamsobhi' && D.islamSobhi) return D.islamSobhi;   // نسخة البيانات القديمة
+  return null;
+}
 // مصادر فشلت: منتركها ٣ دقايق بس (يمكن النت قطع لحظة)، وبعدين منرجع منجرّبها
 const BAD = { m: new Map(),
   add(k) { this.m.set(k, Date.now()); },
@@ -96,16 +107,15 @@ async function audioFor(rec, s, a, opts = {}) {
       const t = H.timing[s][a - 1] || [0, 0];
       return { kind: 'timed', src: `${REL_DL}audio-${S.id}/${p3(s)}.mp3`, start: t[0] / 1000, end: t[1] / 1000, timing: H.timing[s], idx: i };
     }
-    const D = await loadRData();
     if (S.t === 'timed') {
-      const T = D && D.islamSobhi;
-      if (!T) { lastErr = 'صوت إسلام صبحي لسّا مش جاهز'; continue; }
-      if (!T.timing[s]) { lastErr = `سورة ${QURAN[s - 1].n} مش متوفّرة بصوت إسلام صبحي`; continue; }
+      const T = await timedData(S.key);
+      if (!T) { lastErr = `صوت ${rec.n} لسّا مش جاهز`; continue; }
+      if (!T.timing[s]) { lastErr = `سورة ${QURAN[s - 1].n} مش متوفّرة بصوت ${rec.n}`; continue; }
       const t = T.timing[s][a - 1] || [0, 0];
       return { kind: 'timed', src: T.server + p3(s) + '.mp3', start: t[0] / 1000, end: t[1] / 1000, timing: T.timing[s], idx: i };
     }
     if (S.t === 'surah') {
-      const Z = D && D.ouldZein;
+      const D = await loadRData(), Z = D && D.ouldZein;
       if (!Z) { lastErr = 'صوت هالقارئ لسّا مش جاهز'; continue; }
       return { kind: 'surah', src: Z.server + p3(s) + '.mp3', start: 0, idx: i };
     }
@@ -138,7 +148,7 @@ async function renderQuran() {
 
 // ---------- احفظ القرآن كامل بصوت قارئ (APK) ----------
 async function surahsOf(rec) {
-  if (rec.src.length === 1 && rec.src[0].t === 'timed') { const D = await loadRData(); return D && D.islamSobhi ? D.islamSobhi.surahs : []; }
+  if (rec.src.length === 1 && rec.src[0].t === 'timed') { const T = await timedData(rec.src[0].key); return T ? T.surahs : []; }
   return Array.from({ length: 114 }, (_, i) => i + 1);
 }
 async function saveAllCard() {
@@ -412,7 +422,7 @@ async function qaPlayNative(sn, a, retry) {
     });
     P.addListener('error', d => {
       const it = QA.list && QA.list[d.index]; if (!it || !QA.on) return;
-      if (it.idx !== 'local') { BAD.add(QA.recId + ':' + it.idx); if (qaTooMany()) return; qaPlay(QA.sn, it.a || QA.ayah, true); }
+      if (it.idx !== 'local') { BAD.add(QA.recId + ':' + it.idx); if (qaTooMany()) return; qaPlay(QA.sn, (QA.mode !== 'timed' && it.a) || QA.ayah, true); }
       else { toast('الملف المحفوظ خربان — امسحو ونزّلو من جديد'); QA.on = false; qaSync(); }
     });
   }
