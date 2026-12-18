@@ -51,7 +51,7 @@ const RECITERS = [
   { id: 'ar.husary', n: 'محمود خليل الحصري', src: [IN(128, 'ar.husary'), EA('Husary_128kbps')] },
   { id: 'ar.minshawi', n: 'محمد صدّيق المنشاوي', src: [IN(128, 'ar.minshawi'), EA('Minshawy_Murattal_128kbps')] },
   { id: 'ar.abdulbasit', n: 'عبد الباسط عبد الصمد', src: [EA('Abdul_Basit_Murattal_192kbps'), IN(192, 'ar.abdulbasitmurattal')] },
-  { id: 'shatri', n: 'أبو بكر الشاطري', src: [EA('Abu_Bakr_Ash-Shaatree_128kbps'), IN(128, 'ar.shaatree')] },
+  { id: 'shatri', n: 'أبو بكر الشاطري', src: [IN(128, 'ar.shaatree'), EA('Abu_Bakr_Ash-Shaatree_128kbps')] },
   { id: 'ayyoub', n: 'محمد أيوب', src: [{ t: 'hosted', id: 'ayyoub' }, EA('Muhammad_Ayyoub_128kbps'), IN(128, 'ar.muhammadayyoub')] },
   { id: 'islamsobhi', n: 'إسلام صبحي', src: [{ t: 'timed' }] },
   { id: 'ouldzein', n: 'محمد سالم ولد زين (رواية قالون)', src: [{ t: 'surah' }] },
@@ -68,7 +68,11 @@ async function loadJ(name) {
   return (JCACHE[name] = d);
 }
 const loadRData = () => loadJ('reciters.json');
-const BAD = new Set();   // مصادر فشلت بهالجلسة
+// مصادر فشلت: منتركها ٣ دقايق بس (يمكن النت قطع لحظة)، وبعدين منرجع منجرّبها
+const BAD = { m: new Map(),
+  add(k) { this.m.set(k, Date.now()); },
+  has(k) { const t = this.m.get(k); if (t && Date.now() - t > 180000) this.m.delete(k); return this.m.has(k); },
+  clear(id) { for (const k of [...this.m.keys()]) if (k.startsWith(id + ':')) this.m.delete(k); } };
 const DL = () => qGet('dl', {});
 const localSrc = p => Capacitor.convertFileSrc(AUDIO_DIR + '/' + p);
 let AUDIO_DIR = '';
@@ -82,9 +86,9 @@ async function audioFor(rec, s, a, opts = {}) {
     const t = d.timing && d.timing[a - 1];
     return { kind: d.kind, src: L(`${rec.id}/${p3(s)}.mp3`), start: t ? t[0] / 1000 : 0, end: t ? t[1] / 1000 : 0, timing: d.timing, idx: 'local' };
   }
-  let lastErr = 'ما قدرنا نشغّل الصوت — شيّك النت';
+  let lastErr = 'ما قدرنا نشغّل الصوت — شيّك النت', skipped = 0;
   for (let i = 0; i < rec.src.length; i++) {
-    const S = rec.src[i]; if (BAD.has(rec.id + ':' + i)) continue;
+    const S = rec.src[i]; if (BAD.has(rec.id + ':' + i)) { skipped++; continue; }
     if (S.t === 'ayah') return { kind: 'ayah', src: S.url(s, a, QURAN.offsets[s - 1] + a), idx: i, S };
     if (S.t === 'hosted') {
       const H = await loadJ(`hosted-${S.id}.json`);
@@ -106,6 +110,8 @@ async function audioFor(rec, s, a, opts = {}) {
       return { kind: 'surah', src: Z.server + p3(s) + '.mp3', start: 0, idx: i };
     }
   }
+  // كل المصادر انعلّمت خربانة؟ غالباً النت قطع لحظة: منرجع منجرّب من الأوّل مرّة وحدة
+  if (skipped && !opts.again && navigator.onLine) { BAD.clear(rec.id); return audioFor(rec, s, a, { ...opts, again: true }); }
   return { err: lastErr };
 }
 const mkRecSelect = id => `<select class="in recsel" id="${id}">${RECITERS.map(r => `<option value="${r.id}" ${recNow().id === r.id ? 'selected' : ''}>${r.n}</option>`).join('')}</select>`;
@@ -307,10 +313,17 @@ function mkAudio() {
     if (au !== QA.audio) { if (QA.next && QA.next.el === au) QA.next = null; return; }   // التحضير فشل: عادي
     if (!QA.on || !QA.cur) return;
     // المصدر وقف: منجرّب اللي بعدو
-    if (QA.cur.idx !== 'local') { BAD.add(recNow().id + ':' + QA.cur.idx); qaPlay(QA.sn, QA.ayah, true); }
+    if (QA.cur.idx !== 'local') { BAD.add(recNow().id + ':' + QA.cur.idx); if (qaTooMany()) return; qaPlay(QA.sn, QA.ayah, true); }
     else { toast('الملف المحفوظ خربان — امسحو ونزّلو من جديد'); qaStop(); }
   };
   return au;
+}
+// إذا ضلّ يفشل كتير ورا بعض، منوقّف بدل ما نضلّ نعيد للأبد
+function qaTooMany() {
+  const now = Date.now();
+  QA.errs = (QA.errs || []).filter(t => now - t < 60000); QA.errs.push(now);
+  if (QA.errs.length <= 4) return false;
+  QA.errs = []; toast('الصوت ما عم يوصل — شيّك النت، أو احفظ السورة عالتلفون'); qaStop(); return true;
 }
 function qaAudio() {
   if (!QA.els) { QA.els = [mkAudio(), mkAudio()]; QA.audio = QA.els[0]; }
@@ -398,8 +411,8 @@ async function qaPlayNative(sn, a, retry) {
       qaSync();
     });
     P.addListener('error', d => {
-      const it = QA.list && QA.list[d.index]; if (!it) return;
-      if (it.idx !== 'local') { BAD.add(QA.recId + ':' + it.idx); qaPlay(QA.sn, it.a || QA.ayah, true); }
+      const it = QA.list && QA.list[d.index]; if (!it || !QA.on) return;
+      if (it.idx !== 'local') { BAD.add(QA.recId + ':' + it.idx); if (qaTooMany()) return; qaPlay(QA.sn, it.a || QA.ayah, true); }
       else { toast('الملف المحفوظ خربان — امسحو ونزّلو من جديد'); QA.on = false; qaSync(); }
     });
   }
