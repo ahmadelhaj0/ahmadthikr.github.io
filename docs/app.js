@@ -335,9 +335,11 @@ function extraReminders(d, t) {
     out.push({ id: d * 100 + 52, title: '🤲 ساعة الاستجابة', body: 'آخر ساعة من يوم الجمعة — ادعُ لنفسك ولأهلك ولأصحابك', at: +t.maghrib - 50 * 60e3, url: '#home' });
   }
   if (p.fasting) {
-    const wd = weekdayOf(d + 1), hd = hijriDay(d + 1);
-    const why = wd === 1 ? 'بكرا الاثنين' : wd === 4 ? 'بكرا الخميس' : [13, 14, 15].includes(hd) ? `بكرا ${hd} من الشهر الهجري (الأيام البيض)` : '';
-    if (why) out.push({ id: d * 100 + 60, title: '🌙 صيام سنّة', body: `${why} — ناوي تصوم؟ لا تنسى السحور 🤍`, at: +t.isha + 30 * 60e3, url: '#home' });
+    const wd = weekdayOf(d + 1), h = hijriParts(d + 1), hd = h.d;
+    const occ = occasionTomorrow(d);
+    const why = (noFastDay(h) || h.m === 9) ? '' : occ ? '' : wd === 1 ? 'بكرا الاثنين' : wd === 4 ? 'بكرا الخميس' : [13, 14, 15].includes(hd) ? `بكرا ${hd} من الشهر الهجري (الأيام البيض)` : '';
+    if (occ) out.push({ id: d * 100 + 60, title: '🌙 مناسبة بكرا', body: `${occ} — ناوي تصوم؟ لا تنسى السحور 🤍`, at: +t.isha + 30 * 60e3, url: '#home' });
+    else if (why) out.push({ id: d * 100 + 60, title: '🌙 صيام سنّة', body: `${why} — ناوي تصوم؟ لا تنسى السحور 🤍`, at: +t.isha + 30 * 60e3, url: '#home' });
   }
   return out;
 }
@@ -397,6 +399,7 @@ async function renderHome() {
   <div class="wrap pull">
     <div id="banners"></div>
     <div class="card" id="timesCard"></div>
+    <div class="card daycard" id="today"></div>
     <div class="adh">
       <a class="m" href="#read-morning"><div class="ic">🌅</div><div><div class="h">أذكار الصباح</div><div class="s ${st.today.morning ? 'done' : 'pend'}">${st.today.morning ? '✓ قريتها اليوم' : 'لسّا ما قريتها'}</div></div></a>
       <a class="e" href="#read-evening"><div class="ic">🌙</div><div><div class="h">أذكار المساء</div><div class="s ${st.today.evening ? 'done' : 'pend'}">${st.today.evening ? '✓ قريتها اليوم' : 'لسّا ما قريتها'}</div></div></a>
@@ -415,6 +418,7 @@ async function renderHome() {
     <h2 class="sec">🏅 أوسمتك</h2>
     <div class="card">${badgesHtml(st)}</div>
   </div>`;
+  paintToday();
   await renderBanners();
   if (!navigator.onLine) $('#banners').insertAdjacentHTML('afterbegin', `<div class="banner" style="background:#eef2f7;border-color:#cfd9e6"><b>📶 إنت بلا نت</b>الأذكار والمواقيت شغّالين عادي، ويلّي بتقراه بينحفظ وبيتزامن لمّا يرجع النت.</div>`);
   if (u.lat == null) { $('#timesCard').innerHTML = `<div class="empty">حدّد موقعك لنعرض مواقيت الصلاة 🕌<br><br><button class="btn" id="loc">📍 حدّد موقعي</button></div>`; $('#loc').onclick = async () => { try { await detectLocation(); toast('تم تحديد موقعك ✓'); route(); } catch (e) { toast(e.message); } }; $('#next').innerHTML = ''; return; }
@@ -436,6 +440,95 @@ function paintTimes() {
   };
   tickNext(); S.timer = setInterval(tickNext, 1000);
 }
+// ============ «اليوم»: مناسبة + آية + اسم + دعاء ============
+async function paintToday() {
+  const box = $('#today'); if (!box) return;
+  const occ = occasionToday(weekdayOf(0));
+  try { await loadQuran(); } catch { box.remove(); return; }
+  if (!$('#today')) return;
+  const tab = S.todayTab || 'ayah';
+  const ay = pickOf(DAILY_AYAT), du = pickOf(DAILY_DUAS, 7), nm = pickOf(DAILY_NAMES);
+  const qHtml = r => ayahRange(r).map(x => `${esc(x.t)} <span class="anum">﴿${arNum(x.a)}﴾</span>`).join(' ');
+  const body = {
+    ayah: `<div class="t-q">${qHtml(ay)}</div><div class="t-ref">${esc(refText(ay))}</div>
+      <div class="t-act"><button class="btn sm" data-play>▶️ اسمع</button><a class="btn sm ghost" href="#quran-${ay[0]}-${ay[1]}">📖 افتح</a><button class="btn sm ghost" data-img>📤 صورة</button></div>`,
+    name: `<div class="t-name">${esc(nm[0])}</div><div class="t-mean">${esc(nm[1])}</div>
+      <div class="t-ref">من أسماء الله الحسنى — «ولله الأسماء الحسنى فادعوه بها»</div>
+      <div class="t-act"><button class="btn sm ghost" data-img>📤 صورة</button></div>`,
+    dua: `<div class="t-q">${qHtml(du)}</div><div class="t-ref">${esc(refText(du))}</div>
+      <div class="t-act"><button class="btn sm" data-play>▶️ اسمع</button><button class="btn sm ghost" data-img>📤 صورة</button></div>`,
+  };
+  box.innerHTML = `${occ ? `<div class="t-occ"><b>${occ.e} ${esc(occ.t)}</b><span>${esc(occ.s)}</span>${occ.link ? `<a class="btn sm" href="${occ.link}" style="margin-top:8px">${occ.btn}</a>` : ''}</div>` : ''}
+    <div class="chips t-tabs">${[['ayah', '📖 آية اليوم'], ['name', '✨ اسم اليوم'], ['dua', '🤲 دعاء اليوم']].map(([k, n]) => `<button class="chip ${k === tab ? 'on' : ''}" data-tab="${k}">${n}</button>`).join('')}</div>
+    <div class="t-body">${body[tab]}</div>`;
+  box.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { S.todayTab = b.dataset.tab; todayStop(); paintToday(); });
+  const r = tab === 'dua' ? du : ay;
+  const pb = box.querySelector('[data-play]');
+  if (pb) pb.onclick = () => {
+    if (S.todayPlaying) return todayStop();
+    const list = ayahRange(r).map(x => x.a); let i = 0;
+    S.todayPlaying = true; pb.textContent = '⏹️ وقّف';
+    const next = () => { if (!S.todayPlaying) return; if (i >= list.length) return todayStop(); playOnce(r[0], list[i++], next); };
+    next();
+  };
+  const ib = box.querySelector('[data-img]');
+  if (ib) ib.onclick = () => shareImage(tab === 'name'
+    ? { title: 'اسم اليوم', big: nm[0], text: nm[1], ref: 'من أسماء الله الحسنى' }
+    : { title: tab === 'dua' ? 'دعاء اليوم' : 'آية اليوم', quran: ayahRange(r).map(x => x.t).join(' '), ref: refText(r) });
+}
+function todayStop() {
+  S.todayPlaying = false;
+  try { if (typeof TS !== 'undefined' && TS.audio) TS.audio.pause(); } catch {}
+  const pb = document.querySelector('#today [data-play]'); if (pb) pb.textContent = '▶️ اسمع';
+}
+
+// صورة حلوة (١٠٨٠×١٣٥٠) للمشاركة عالواتساب وغيرو
+async function makeCardImage(o) {
+  try { await Promise.all([document.fonts.load('60px "KFGQPC Hafs"'), document.fonts.load('60px "Amiri Quran"')]); } catch {}
+  const W = 1080, H = 1350, c = document.createElement('canvas'); c.width = W; c.height = H;
+  const x = c.getContext('2d');
+  const g = x.createLinearGradient(0, 0, 0, H); g.addColorStop(0, '#0f3d2e'); g.addColorStop(1, '#155a43');
+  x.fillStyle = g; x.fillRect(0, 0, W, H);
+  x.strokeStyle = '#c9a54a'; x.lineWidth = 6; x.strokeRect(40, 40, W - 80, H - 80);
+  x.lineWidth = 2; x.strokeRect(58, 58, W - 116, H - 116);
+  x.direction = 'rtl'; x.textAlign = 'center'; x.textBaseline = 'middle';
+  x.fillStyle = '#e9cf8a'; x.font = '56px "Amiri Quran", serif'; x.fillText(o.title, W / 2, 150);
+  // نص ملفوف على أسطر
+  const wrap = (text, font, maxW) => {
+    x.font = font; const words = text.split(/\s+/), lines = []; let ln = '';
+    for (const w of words) { const t = ln ? ln + ' ' + w : w; if (x.measureText(t).width > maxW && ln) { lines.push(ln); ln = w; } else ln = t; }
+    if (ln) lines.push(ln); return lines;
+  };
+  x.fillStyle = '#ffffff';
+  if (o.big) {
+    x.font = '150px "Amiri Quran", serif'; x.fillText(o.big, W / 2, 520);
+    const ls = wrap(o.text, '58px "Amiri Quran", serif', W - 240);
+    ls.forEach((l, i) => x.fillText(l, W / 2, 760 + i * 95));
+  } else {
+    let size = 64, ls;
+    for (; size >= 36; size -= 4) { ls = wrap(o.quran, `${size}px "KFGQPC Hafs", serif`, W - 220); if (ls.length * size * 1.9 < H - 520) break; }
+    const lh = size * 1.9, top = (H - ls.length * lh) / 2 + lh / 2;
+    ls.forEach((l, i) => x.fillText(l, W / 2, top + i * lh));
+  }
+  x.fillStyle = '#e9cf8a'; x.font = '40px "Amiri Quran", serif'; x.fillText(o.ref, W / 2, H - 200);
+  x.fillStyle = 'rgba(255,255,255,.75)'; x.font = '36px "Amiri Quran", serif'; x.fillText('تطبيق ذِكر 🤍', W / 2, H - 120);
+  return c;
+}
+async function shareImage(o) {
+  try {
+    const c = await makeCardImage(o);
+    const url = c.toDataURL('image/png');
+    if (NATIVE) {
+      const r = await Capacitor.registerPlugin('Tasmee3').saveShareImage({ data: url.split(',')[1] });
+      await NP.Share.share({ title: 'ذِكر', files: [r.url] });
+      return;
+    }
+    const blob = await (await fetch(url)).blob(), file = new File([blob], 'thikr.png', { type: 'image/png' });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) return await navigator.share({ files: [file], title: 'ذِكر' });
+    const a = document.createElement('a'); a.href = url; a.download = 'thikr.png'; a.click(); toast('انحفظت الصورة ✓');
+  } catch (e) { if (e && e.name !== 'AbortError') toast('ما زبطت الصورة — جرّب مرّة تانية'); }
+}
+
 async function renderBanners() {
   const box = $('#banners'); let h = '';
   if (isIOS && !standalone) h += `<div class="banner"><b>📲 نزّل التطبيق عالآيفون</b>اكبس زر المشاركة <b style="display:inline">⎋</b> تحت بسفاري، بعدين «إضافة إلى الشاشة الرئيسية». هيك بتوصلك الإشعارات (iOS 16.4 وطالع).</div>`;
@@ -631,7 +724,7 @@ async function finish(kind) {
   try {
     if (!(kind === 'morning' || kind === 'evening')) {
       localStorage.setItem(`xdone:${kind}:${localDay()}`, '1');
-      $('#list').innerHTML = `<div class="card celebrate" style="margin-top:16px"><div class="big">${KINDS[kind].e}</div><h3>الله يتقبّل منك 🤍</h3>
+      $('#list').innerHTML = `<div class="card celebrate" style="margin-top:16px"><div class="big">${KINDS[kind].e}</div><h3>${esc(cheer())}</h3>
         <div style="display:flex;gap:8px;justify-content:center;margin-top:14px"><a class="btn" href="#home">الرئيسية</a></div></div>`;
       $('#pb').style.width = '100%'; scrollTo({ top: 0, behavior: 'smooth' });
       return;
@@ -648,8 +741,7 @@ async function finish(kind) {
       cacheMe();
     }
     nativeSchedule();
-    const msgs = ['الله يتقبّل منك 🤍', 'تحصّنت بإذن الله 🛡️', 'ما شاء الله عليك! كمّل هيك ✨', 'سبقت الشيطان اليوم 💪'];
-    $('#list').innerHTML = `<div class="card celebrate" style="margin-top:16px"><div class="big">${kind === 'morning' ? '🌅' : '🌙'}</div><h3>${msgs[Math.floor(Math.random() * msgs.length)]}</h3>
+    $('#list').innerHTML = `<div class="card celebrate" style="margin-top:16px"><div class="big">${kind === 'morning' ? '🌅' : '🌙'}</div><h3>${esc(cheer())}</h3>
       <p style="color:var(--muted)">سلسلتك هلّق: 🔥 <b>${S.stats.streak}</b> يوم${S.stats.today.morning && S.stats.today.evening ? ' — خلّصت الصباح والمسا اليوم!' : ''}</p>
       <div style="display:flex;gap:8px;justify-content:center;margin-top:14px"><a class="btn" href="#friends">ذكّر أصحابك 🤝</a><a class="btn ghost" href="#home">الرئيسية</a></div></div>`;
     $('#pb').style.width = '100%'; scrollTo({ top: 0, behavior: 'smooth' });

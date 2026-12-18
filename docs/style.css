@@ -285,3 +285,15 @@ body.kb{padding-bottom:0}
 [data-theme=dark] .ml-h span{background:#24302a;color:#e7d9ad;border-color:#8a7a4f}
 [data-theme=dark] .mw-end{color:#d1b25c}
 [data-theme=dark] .mw.w-hid{color:transparent;background:rgba(255,255,255,.06)}
+
+/* «اليوم»: مناسبة + آية + اسم + دعاء */
+.daycard .t-occ{background:linear-gradient(135deg,#fff7e3,#fdf0cf);border:1px solid #ecd9a6;border-radius:14px;padding:12px 14px;margin-bottom:10px;display:flex;flex-direction:column;gap:4px;font-size:14px;line-height:1.7;align-items:flex-start}
+.daycard .t-occ b{font-size:16px;color:#7a5a12}
+.daycard .t-tabs{padding-top:0}
+.daycard .t-q{font-family:'KFGQPC Hafs','Amiri Quran',serif;font-size:calc(var(--dk-fs,21px) + 2px);line-height:2.2;text-align:center;color:var(--ink)}
+.daycard .t-name{font-family:'Amiri Quran',Amiri,serif;font-size:44px;text-align:center;color:var(--green);line-height:1.6}
+.daycard .t-mean{text-align:center;font-size:17px;line-height:1.8;margin-top:2px}
+.daycard .t-ref{text-align:center;font-size:13px;color:var(--muted);margin-top:8px}
+.daycard .t-act{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin-top:12px}
+[data-theme=dark] .daycard .t-occ{background:#2a2a1c;border-color:#47432a}
+[data-theme=dark] .daycard .t-occ b{color:var(--gold2)}
