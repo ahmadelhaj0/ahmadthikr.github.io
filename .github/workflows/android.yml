@@ -83,3 +83,14 @@ jobs:
           name: ذِكر 1.${{ github.run_number }}
           files: thikr.apk
           make_latest: true
+
+      # بيخبّر كل التطبيقات إنّو في نسخة جديدة (التطبيق بيقرا version.json من الموقع)
+      - name: Announce the new version
+        run: |
+          printf '{"build": %s, "v": "1.%s", "url": "https://github.com/%s/releases/latest/download/thikr.apk", "date": "%s"}\n' \
+            "${{ github.run_number }}" "${{ github.run_number }}" "${{ github.repository }}" "$(date -u +%Y-%m-%d)" > docs/version.json
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add docs/version.json
+          git commit -m "version 1.${{ github.run_number }}" || exit 0
+          for t in 1 2 3; do git pull --rebase --autostash --quiet && git push && break; sleep 5; done
