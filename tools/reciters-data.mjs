@@ -1,4 +1,4 @@
-// بيتأكّد من روابط القرّاء وبيجيب توقيت آيات إسلام صبحي. node tools/reciters-data.mjs out.json
+// بيتأكّد من روابط القرّاء وبيجيب السور الكاملة وتوقيت آياتها لكل القرّاء. node tools/reciters-data.mjs out.json
 import fs from 'node:fs';
 const out = process.argv[2];
 const ok = async url => { for (let t = 0; t < 3; t++) { try { const r = await fetch(url, { method: 'GET', headers: { Range: 'bytes=0-1' } }); if (r.status === 200 || r.status === 206) return true; if (r.status === 404) return false; } catch {} await new Promise(r => setTimeout(r, 1500)); } return false; };
@@ -31,25 +31,45 @@ for (const f of fs.readdirSync('docs/quran').filter(n => /^hosted-.+\.json$/.tes
   await check('hosted-' + id, `https://github.com/${process.env.GITHUB_REPOSITORY || 'ahmadelhaj0/ahmadthikr.github.io'}/releases/download/audio-${id}/001.mp3`);
 }
 
-// 2) Islam Sobhi (mp3quran read 253): server + ayah timings
+// 2) السورة كاملة + توقيت كل آية (mp3quran.net) — ملف واحد للسورة = ما في تقطيش بين الآيات
+// الرقم = رقم المصحف (المرتّل، حفص) بموقع mp3quran
+const TIMED = { islamsobhi: 253, shatri: 4, alafasy: 123, husary: 118, minshawi: 112, abdulbasit: 53, ayyoub: 109 };
+const COUNTS = JSON.parse(fs.readFileSync('docs/quran/quran.json', 'utf8')).map(x => x.v.length);
 const R = await (await fetch('https://mp3quran.net/api/v3/reciters?language=ar')).json();
-const rec = R.reciters.find(x => x.id === 253);
-if (!rec) { console.error('Islam Sobhi (253) not found'); process.exit(1); }
-const m = rec.moshaf.find(x => x.id === 253) || rec.moshaf.find(x => x.moshaf_type === 11) || rec.moshaf[0];
-console.log('reciter', rec.name, 'moshaf', m.name);
-const server = m.server.endsWith('/') ? m.server : m.server + '/';
-const list = m.surah_list.split(',').map(Number);
-console.log('Islam Sobhi server', server, 'surahs', list.length);
-const timing = {};
-for (const s of list) {
-  let t = null;
-  for (let k = 0; k < 3 && !t; k++) { try { const r = await fetch(`https://mp3quran.net/api/v3/ayat_timing?surah=${s}&read=253`); if (r.ok) t = await r.json(); } catch {} }
-  if (!Array.isArray(t) || !t.length) { console.log('no timing for surah', s); continue; }
-  // [ [start_ms, end_ms] for ayah 1..n ]  (ayah 0 = basmala entry is skipped)
-  const rows = t.filter(x => x.ayah > 0).sort((a, b) => a.ayah - b.ayah).map(x => [x.start_time, x.end_time]);
-  timing[s] = rows;
+const moshafOf = id => { for (const r of R.reciters) for (const m of r.moshaf) if (m.id === id) return { r, m }; return null; };
+const getTiming = async (read, s) => {
+  for (let k = 0; k < 4; k++) {
+    try { const r = await fetch(`https://mp3quran.net/api/v3/ayat_timing?surah=${s}&read=${read}`); if (r.ok) { const t = await r.json(); if (Array.isArray(t)) return t; } } catch {}
+    await new Promise(r => setTimeout(r, 1000 * (k + 1)));
+  }
+  return null;
+};
+const timed = {}, outDir = out.replace(/[^/]*$/, '');
+let sobhi = null;
+for (const [key, read] of Object.entries(TIMED)) {
+  const f = moshafOf(read);
+  if (!f) { (key === 'islamsobhi' ? fail : warn).push(key + ' moshaf ' + read + ' not found'); console.log('MISS', key, read); continue; }
+  const server = f.m.server.endsWith('/') ? f.m.server : f.m.server + '/';
+  const list = f.m.surah_list.split(',').map(Number);
+  const timing = {}, bad = [];
+  // ٤ طلبات بنفس الوقت
+  for (let i = 0; i < list.length; i += 4) {
+    await Promise.all(list.slice(i, i + 4).map(async s => {
+      const t = await getTiming(read, s);
+      const rows = (t || []).filter(x => x.ayah > 0).sort((a, b) => a.ayah - b.ayah).map(x => [x.start_time, x.end_time]);
+      // لازم عدد الآيات يكون مظبوط، والتوقيت ماشي لقدّام — وإلّا هالسورة بتشتغل من ملفات الآيات
+      const okRows = rows.length === COUNTS[s - 1] && rows.every((r, j) => r[0] >= 0 && r[1] >= r[0] && (j === 0 || r[0] >= rows[j - 1][0]));
+      if (okRows) timing[s] = rows; else bad.push(s);
+    }));
+  }
+  const surahs = Object.keys(timing).map(Number).sort((a, b) => a - b);
+  console.log(`${key} (${f.r.name} — ${f.m.name}): ${surahs.length} surahs with timing${bad.length ? ', skipped ' + bad.join(',') : ''}`);
+  if (!surahs.length) { (key === 'islamsobhi' ? fail : warn).push(key + ' no timing'); continue; }
+  await check(key + '-surah', server + pad(surahs[0]) + '.mp3', key !== 'islamsobhi');
+  fs.writeFileSync(outDir + `timing-${key}.json`, JSON.stringify({ read, timing }));
+  timed[key] = { server, surahs, read };
+  if (key === 'islamsobhi') sobhi = { server, surahs, timing };
 }
-await check('islam-sobhi', server + pad(list[0]) + '.mp3');
 
 // 3) Mohamed Salem Ould Zein (Qalun) — whole surahs
 const ZEIN = 'https://media.way2quran.com/mohamed-salem-ould-zine/qalun-an-nafi/';
@@ -61,7 +81,9 @@ if (fail.length) { console.error('\nBROKEN:\n' + fail.join('\n')); process.exit(
 fs.writeFileSync(out, JSON.stringify({
   brokenBackups: warn.map(w => w.split(' ')[0]),
   updated: new Date().toISOString().slice(0, 10),
-  islamSobhi: { server, surahs: list, timing },
+  timed,
+  // للنسخ القديمة من التطبيق
+  islamSobhi: sobhi,
   ouldZein: { server: ZEIN },
 }));
-console.log('wrote', out, 'timed surahs:', Object.keys(timing).length);
+console.log('wrote', out, 'timed reciters:', Object.keys(timed).join(', '));
