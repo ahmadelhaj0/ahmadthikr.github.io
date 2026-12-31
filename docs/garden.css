@@ -1,0 +1,50 @@
+/* Garden illustrations use bounded, local SVG. No image downloads or canvas loop. */
+.garden-home{display:flex;align-items:center;min-height:182px;margin:0 0 16px;background:#e6eee2;border:1px solid #d1dfcb;border-radius:22px;overflow:hidden;text-decoration:none;color:#204734;position:relative}
+.garden-home-copy{width:55%;padding:19px 18px;position:relative;z-index:1}
+.garden-eyebrow{display:block;font-size:11px;font-weight:700;letter-spacing:.3px;color:#647d66}
+.garden-home h2{font-size:20px;line-height:1.45;margin:7px 0;font-weight:800}
+.garden-home p{font-size:12px;line-height:1.7;margin:0 0 13px;color:#526b57}
+.garden-home-link{font-size:12px;font-weight:800;display:flex;gap:12px;align-items:center}
+.garden-home-art{width:54%;position:absolute;left:-15px;bottom:-1px;pointer-events:none}
+.garden-scene{display:block;width:100%;height:auto}
+.garden-home-art .garden-scene{width:310px;max-width:120%;transform:translateX(22px);border-radius:0}
+.garden-header{padding:calc(18px + env(safe-area-inset-top)) 0 27px;background:linear-gradient(145deg,#e6ece0,#f6f3ea)}
+.garden-back{display:inline-block;padding:5px 0 20px;text-decoration:none;color:var(--green);font-size:13px;font-weight:700}
+.garden-header h1{font-size:30px;line-height:1.5;margin:6px 0 2px;color:var(--green)}
+.garden-header p{color:var(--muted);font-size:14px;margin:0;line-height:1.8}
+.garden-page{padding-bottom:16px}
+.garden-canvas{position:relative;overflow:hidden;border:1px solid #d5e0d1;border-radius:24px;background:#e8f1ee;margin-bottom:15px;box-shadow:0 12px 30px #244e3010}
+.garden-scene-top{position:absolute;inset:14px 14px auto;z-index:1;display:flex;align-items:center;justify-content:space-between;gap:10px}
+.garden-stage,.garden-light{border:1px solid #ffffffa6;background:#fffdf4e8;border-radius:99px;font-size:11px;font-weight:700;color:#365441;padding:7px 11px}
+.garden-light{cursor:pointer;min-height:36px;min-width:56px}
+.garden-caption{padding:0 15px 15px;display:flex;justify-content:space-between;gap:12px;font-size:11px;color:#526f60}
+.garden-dot{padding:0 5px;opacity:.5}
+.garden-growth{padding:17px 18px;margin-bottom:12px}
+.garden-next{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.garden-next h2{font-size:17px;margin:6px 0 0}
+.garden-remaining{font-size:11px;color:var(--muted);white-space:nowrap}
+.garden-meter{height:8px;background:var(--line);border-radius:8px;overflow:hidden;margin-top:16px}
+.garden-meter i{display:block;height:100%;background:linear-gradient(90deg,#a8bb71,#397b57);border-radius:8px;transition:width .3s}
+.garden-growth p{font-size:11px;color:var(--muted);line-height:1.8;margin:10px 0 0}
+.garden-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:14px 0}
+.garden-stats>div{text-align:center;background:var(--card);border:1px solid var(--line);border-radius:17px;padding:13px 4px}
+.garden-stats span{font-size:20px;display:block}.garden-stats b{display:block;font-size:23px;color:var(--green);margin:4px 0 2px}.garden-stats small{font-size:11px;color:var(--muted)}
+.garden-actions{display:flex;gap:10px;margin:17px 0 27px}.garden-actions a{flex:1;font-size:14px;min-height:46px}
+.garden-section-title{display:flex;align-items:center;justify-content:space-between;margin:0 2px 12px;gap:8px}
+.garden-section-title h2{font-size:18px;margin:0;color:var(--green)}.garden-section-title>span{font-size:11px;color:var(--muted)}
+.garden-milestones{display:grid;grid-template-columns:1fr 1fr;gap:9px}
+.garden-milestone{display:flex;align-items:center;gap:9px;border:1px solid var(--line);background:var(--card);border-radius:15px;padding:13px 10px;color:var(--muted)}
+.garden-milestone>span:first-child{font-size:25px;filter:grayscale(1);opacity:.45}.garden-milestone b{display:block;font-size:12px;line-height:1.6}.garden-milestone small{display:block;font-size:10px;line-height:1.7;margin-top:2px}.garden-lock{margin-inline-start:auto;font-size:13px}
+.garden-milestone.unlocked{border-color:#adc99d;background:#edf3e5;color:#355b3d}.garden-milestone.unlocked>span:first-child{filter:none;opacity:1}.garden-milestone.unlocked .garden-lock{color:#477444}
+.garden-help{font-size:12px;color:var(--muted);margin:22px 0 0;border-top:1px solid var(--line);padding:16px 2px;line-height:1.9}.garden-help summary{cursor:pointer;font-weight:700;color:var(--green);min-height:30px}.garden-help p{margin:10px 0 0}
+.garden-sync{text-align:center;font-size:11px;color:var(--muted);line-height:1.7;margin:2px 0 15px}
+.qgarden{margin:14px 0;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:13px 15px;color:var(--green)}
+.qgarden summary{font-size:14px;font-weight:700;cursor:pointer;min-height:28px}.qgarden p{font-size:12px;color:var(--muted);line-height:1.8;margin:7px 0 12px}.qgarden-range{display:flex;align-items:flex-end;gap:10px;flex-wrap:wrap}.qgarden-range label{flex:1;font-size:12px;min-width:65px}.qgarden-range input{margin-top:5px;padding:9px;min-height:42px}.qgarden-range button{min-height:43px}.qgarden-result{display:block;font-size:12px;margin-top:10px;line-height:1.8}
+.garden-home:focus-visible,.garden-light:focus-visible,.garden-help summary:focus-visible,.qgarden summary:focus-visible{outline:3px solid var(--gold);outline-offset:3px}
+[data-theme=dark] .garden-home{background:#213e2e;border-color:#38503d;color:#e0ebd4}[data-theme=dark] .garden-home p,[data-theme=dark] .garden-eyebrow{color:#adc4a9}
+[data-theme=dark] .garden-header{background:linear-gradient(145deg,#172e23,var(--bg))}[data-theme=dark] .garden-canvas{border-color:#3b534a}
+[data-theme=dark] .garden-milestone.unlocked{background:#233c2a;border-color:#486344;color:#d6e7cb}
+[data-theme=dark] .garden-header h1,[data-theme=dark] .garden-back,[data-theme=dark] .garden-stats b,[data-theme=dark] .garden-section-title h2,[data-theme=dark] .garden-help summary,[data-theme=dark] .qgarden summary{color:#b5d7b8}
+[data-theme=dark] .qgarden-result,[data-theme=dark] .qgarden-result a{color:#aed8b3}
+@media(max-width:370px){.garden-home h2{font-size:17px}.garden-home-copy{padding:16px 13px}.garden-home-art{left:-20px}.garden-home-art .garden-scene{width:270px}.garden-milestones{gap:6px}.garden-milestone{padding:11px 8px;gap:6px}.garden-milestone>span:first-child{font-size:21px}.garden-remaining{font-size:10px}}
+@media(prefers-reduced-motion:reduce){.garden-meter i{transition:none}}

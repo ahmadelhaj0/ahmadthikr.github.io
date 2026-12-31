@@ -304,3 +304,6 @@ body.kb{padding-bottom:0}
 .upd-box h3{margin:6px 0 8px}
 .upd-box p{color:var(--muted);line-height:1.8;margin:0 0 16px;font-size:15px}
 .upd-box .btn{width:100%}
+
+.offline-state{font-size:12px;color:var(--muted);line-height:1.8;margin:0 4px 12px}
+.offline-state:empty{display:none}

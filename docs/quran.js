@@ -36,8 +36,8 @@ const pageOf = (s, a) => (PAGES && PAGES.ayahPage[s + ':' + a]) || 1;
 const juzOf = p => { let j = 1; PAGES.juz.forEach((pg, i) => { if (p >= pg) j = i + 1; }); return j; };
 const arNum = n => Number(n).toLocaleString('ar-EG', { useGrouping: false });
 const p3 = n => String(n).padStart(3, '0');
-const qGet = (k, d) => { try { return JSON.parse(localStorage.getItem('q:' + k)) ?? d; } catch { return d; } };
-const qSet = (k, v) => localStorage.setItem('q:' + k, JSON.stringify(v));
+const qGet = (k, d) => { try { return JSON.parse(localStorage.getItem((k === 'dl' ? 'q:dl' : accountKey('q:' + k)))) ?? d; } catch { return d; } };
+const qSet = (k, v) => localStorage.setItem((k === 'dl' ? 'q:dl' : accountKey('q:' + k)), JSON.stringify(v));
 
 // ---------- القرّاء ----------
 // كل قارئ إلو أكتر من مصدر: إذا الأوّل وقف، منجرّب اللي بعدو لحالنا.
@@ -136,9 +136,11 @@ const mkRecSelect = id => `<select class="in recsel" id="${id}">${RECITERS.map(r
 
 // ---------- لائحة السور ----------
 async function renderQuran() {
+  const version = S.routeVersion;
   app.innerHTML = `<div class="hero" style="padding-bottom:56px"><div class="wrap"><h1>📖 القرآن الكريم</h1><div class="sub">قراءة · استماع · تسميع</div></div></div>
   <div class="wrap pull"><div class="card empty">عم نحمّل المصحف…</div></div>`;
-  let Q; try { Q = await loadQuran(); } catch (e) { app.querySelector('.pull').innerHTML = `<div class="card empty">${esc(e.message)}</div>`; return; }
+  let Q; try { Q = await loadQuran(); } catch (e) { if (version === S.routeVersion) app.querySelector('.pull').innerHTML = `<div class="card empty">${esc(e.message)}</div>`; return; }
+  if (version !== S.routeVersion) return;
   const last = qGet('last', null), mark = qGet('mark', null);
   const cont = (x, label, ic) => x ? `<a class="qcont" href="#quran-${x.s}-${x.a}"><b>${ic}</b><div><div style="font-weight:800">${label}</div><div style="font-size:13px;color:var(--muted)">سورة ${esc(Q[x.s - 1].n)} — آية ${arNum(x.a)}</div></div></a>` : '';
   app.querySelector('.pull').innerHTML = `
@@ -257,7 +259,9 @@ function swipe(el, onNext, onPrev) {
 
 // ---------- قراءة سورة ----------
 async function renderSurah(sn, startAyah) {
-  const Q = await loadQuran(); const s = Q[sn - 1]; if (!s) { location.hash = '#quran'; return; }
+  const version = S.routeVersion;
+  const Q = await loadQuran(); if (version !== S.routeVersion) return; const s = Q[sn - 1]; if (!s) { location.hash = '#quran'; return; }
+  startAyah = Math.max(1, Math.min(s.v.length, startAyah || 1));
   const mark = qGet('mark', null);
   S.qsn = sn;
   app.innerHTML = `
@@ -268,6 +272,9 @@ async function renderSurah(sn, startAyah) {
       <a class="btn sm ghost" href="#tasmee3-${sn}-1" style="color:#fff;border-color:rgba(255,255,255,.5)">🎤 سمّع</a>
     </div>${NATIVE ? `<div style="display:flex;justify-content:flex-start;margin-top:8px"><button class="btn sm ghost" id="qSave" style="color:#fff;border-color:rgba(255,255,255,.5)">⬇️ احفظ</button></div>` : ''}</div></div>
   <div class="wrap">
+    <details class="qgarden"><summary>🌱 أضف قراءتك للحديقة</summary><p>بعد ما تقرأ، حدّد الآيات اللي خلّصتها. فتح السورة لحاله ما بيحسب قراءة.</p>
+      <form id="qGardenForm" class="qgarden-range"><label>من آية<input class="in" name="from" type="number" min="1" max="${s.v.length}" value="${startAyah}" inputmode="numeric" required></label><label>لآية<input class="in" name="to" type="number" min="1" max="${s.v.length}" value="${startAyah}" inputmode="numeric" required></label><button class="btn sm" type="submit">قرأت هالآيات ✓</button></form><span class="qgarden-result" id="qGardenResult" role="status"></span>
+    </details>
     <div class="mushaf" id="mushaf">
       ${sn !== 1 && sn !== 9 ? '<div class="basmala">بِسۡمِ ٱللَّهِ ٱلرَّحۡمَٰنِ ٱلرَّحِيمِ</div>' : ''}
       <p class="qtext">${s.v.map((t, i) => `<span class="ayah ${mark && mark.s === sn && mark.a === i + 1 ? 'marked' : ''}" data-a="${i + 1}">${esc(t)} <span class="anum">﴿${arNum(i + 1)}﴾</span></span>`).join(' ')}</p>
@@ -278,6 +285,14 @@ async function renderSurah(sn, startAyah) {
     </div>
   </div>
   <div class="qsheet hidden" id="qSheet"></div>`;
+  $('#qGardenForm').onsubmit = async e => {
+    e.preventDefault();
+    const form = e.currentTarget, from = Number(form.elements.from.value), to = Number(form.elements.to.value);
+    if (!Number.isInteger(from) || !Number.isInteger(to) || from < 1 || to > s.v.length || to < from) { $('#qGardenResult').textContent = 'اختار مجال آيات صحيح ضمن السورة.'; return; }
+    const added = await Garden.recordQuran(Q.offsets[sn - 1] + from, Q.offsets[sn - 1] + to);
+    if (version !== S.routeVersion || !form.isConnected) return;
+    $('#qGardenResult').innerHTML = added ? `🌱 انضافت ${arNum(added)} آية لحديقتك. <a href="#garden">شوفها تكبر ←</a>` : 'هالآيات محسوبة اليوم على هالجهاز ✓';
+  };
   $('#qRec').onchange = e => { qSet('rec', e.target.value); if (QA.on) qaPlay(sn, QA.ayah); if (NATIVE) dlButton(sn); };
   $('#qPlay').onclick = () => {
     if (QA.on && QA.sn === sn) return qaStop();
@@ -306,7 +321,7 @@ async function renderSurah(sn, startAyah) {
   const io = new IntersectionObserver(es => { const v = es.filter(e => e.isIntersecting).map(e => +e.target.dataset.a); if (v.length) qSet('last', { s: sn, a: Math.min(...v) }); }, { rootMargin: '-120px 0px -60% 0px' });
   app.querySelectorAll('.ayah').forEach(el => io.observe(el));
   S.qio = io;
-  if (startAyah > 1) setTimeout(() => { const el = app.querySelector(`.ayah[data-a="${startAyah}"]`); if (el) { el.scrollIntoView({ block: 'center' }); el.classList.add('flash'); } }, 50);
+  if (startAyah > 1) setTimeout(() => { if (version !== S.routeVersion) return; const el = app.querySelector(`.ayah[data-a="${startAyah}"]`); if (el) { el.scrollIntoView({ block: 'center' }); el.classList.add('flash'); } }, 50);
   else qSet('last', { s: sn, a: 1 });
   qaSync();
 }
@@ -578,9 +593,11 @@ function qAlign(expected, heardText, tentative, final) {
 const TS = { on: false, rec: null, base: '', partial: '', words: [], hide: false, page: 0 };
 // #tasmee3 (اختيار) · #tasmee3-s-a (من آية) · #tasmee3p-p (صفحة كاملة)
 async function renderTasmee3(sn, from, page) {
+  const version = S.routeVersion;
   if (TS.on) tsStop();
   TS.accept = false;
   const Q = await loadQuran(); await loadPages();
+  if (version !== S.routeVersion) return;
   if (!sn && !page) { // اختيار
     const lastP = qGet('tsPage', qGet('lastPage', 1));
     app.innerHTML = `<div class="rhead"><div class="wrap"><div class="row"><h1>🎤 سمّع حفظك</h1><a class="seg" href="#quran" style="padding:6px 12px;color:#fff;text-decoration:none">رجوع</a></div></div></div>

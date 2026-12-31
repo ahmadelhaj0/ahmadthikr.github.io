@@ -2,7 +2,7 @@
 const $ = s => document.querySelector(s);
 const app = $('#app');
 const CFG = window.THIKR_CONFIG || {};
-const sb = window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY, { auth: { persistSession: true, autoRefreshToken: true } });
+const sb = window.supabase && CFG.SUPABASE_URL && CFG.SUPABASE_ANON_KEY ? window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY, { auth: { persistSession: true, autoRefreshToken: true } }) : null;
 const S = { token: null, uid: null, email: '', user: null, stats: null, vapid: CFG.VAPID_PUBLIC_KEY, times: null, timer: null };
 const PR = [['fajr', 'الفجر'], ['sunrise', 'الشروق'], ['dhuhr', 'الظهر'], ['asr', 'العصر'], ['maghrib', 'المغرب'], ['isha', 'العشاء']];
 const METHODS = { MuslimWorldLeague: 'رابطة العالم الإسلامي', Egyptian: 'الهيئة المصرية', UmmAlQura: 'أم القرى (مكة)', Karachi: 'كراتشي', Dubai: 'دبي', Qatar: 'قطر', Kuwait: 'الكويت', Turkey: 'تركيا (ديانت)', Tehran: 'طهران', Singapore: 'سنغافورة', NorthAmerica: 'أمريكا الشمالية (ISNA)', MoonsightingCommittee: 'لجنة رؤية الهلال' };
@@ -31,6 +31,7 @@ function fail(error) {
   throw new Error(error?.message || 'صار في مشكلة');
 }
 async function rpc(fn, args) {
+  if (!sb || !navigator.onLine || S.localOnly || !S.token) throw new Offline();
   let r; try { r = await sb.rpc(fn, args); } catch (e) { fail(e); }
   if (r.error) fail(r.error);
   return r.data;
@@ -46,6 +47,7 @@ async function invoke(body) {
 }
 const flat = p => ({ ...p, ...p.stats });
 async function api(path, opts = {}) {
+  if (!sb || !navigator.onLine || S.localOnly || !S.token) throw new Offline();
   const m = opts.method || 'GET', b = opts.body || {};
   let x;
   if (path === '/me' && m === 'GET') { const r = await rpc('me'); return { user: r.user, stats: r.stats, vapidPublicKey: CFG.VAPID_PUBLIC_KEY }; }
@@ -119,15 +121,54 @@ function localPrayerTimes(dateOffsetDays = 0) {
 }
 
 // ============ حفظ محلي + مزامنة لمّا يرجع النت ============
-function cacheMe() { try { localStorage.setItem('cache:me', JSON.stringify({ user: S.user, stats: S.stats, vapid: S.vapid })); } catch {} }
-function queue() { return JSON.parse(localStorage.getItem('queue') || '[]'); }
-async function flushQueue() {
-  const q = queue(); if (!q.length || !S.token) return;
-  const left = [];
-  for (const item of q) { try { const r = await api('/complete', { method: 'POST', body: item }); S.stats = r.stats; } catch (e) { if (e.offline) left.push(item); } }
-  localStorage.setItem('queue', JSON.stringify(left)); cacheMe();
+function cacheMe() { S.dataVersion = (S.dataVersion || 0) + 1; try { localStorage.setItem('cache:me', JSON.stringify({ uid: S.uid, email: S.email, user: S.user, stats: S.stats, vapid: S.vapid })); localStorage.setItem('offline:owner', S.uid); } catch {} }
+function cachedMe(expectedUid) {
+  try {
+    const c = JSON.parse(localStorage.getItem('cache:me') || 'null'), owner = localStorage.getItem('offline:owner');
+    const uid = c?.uid || c?.user?.id;
+    if (!uid || !c.user || !c.stats?.today || !Array.isArray(c.stats.week) || (c.user.id && c.user.id !== uid) || (expectedUid && uid !== expectedUid) || (owner && owner !== uid)) return null;
+    return { ...c, uid };
+  } catch { return null; }
 }
-addEventListener('online', () => { flushQueue().then(() => { if (S.user) route(); }); toast('رجع النت ✓'); });
+const accountKey = key => `${key}:${S.uid}`;
+function queue() { try { return JSON.parse(localStorage.getItem(accountKey('queue')) || '[]'); } catch { return []; } }
+async function flushQueue() {
+  const q = queue(); if (!q.length || !S.token || S.localOnly || !navigator.onLine || S.flushing) return;
+  const account = S.uid, flight = {}; S.flushing = flight;
+  try {
+    for (const item of q) {
+      try {
+        const r = await api('/complete', { method: 'POST', body: item });
+        if (S.uid !== account) return;
+        S.stats = r.stats; S.meFetched = Date.now();
+        localStorage.setItem(accountKey('queue'), JSON.stringify(queue().filter(x => x.kind !== item.kind || x.day !== item.day)));
+        applyQueuedStats(); cacheMe();
+      } catch { break; } // Keep unacknowledged completions, including transient server errors.
+    }
+  } finally { if (S.flushing === flight) S.flushing = null; }
+}
+function applyQueuedStats() {
+  if (!S.stats) return;
+  for (const item of queue()) {
+    if (item.day === localDay()) S.stats.today[item.kind] = true;
+    const w = S.stats.week?.find(x => x.day === item.day); if (w) w[item.kind] = true;
+  }
+}
+function alignStatsDay() {
+  if (!S.stats?.week?.length) return;
+  const day = localDay(), last = S.stats.week.at(-1).day;
+  if (day > last) {
+    S.stats.today = { morning: false, evening: false };
+    S.stats.week = [...S.stats.week, { day, morning: false, evening: false }].slice(-7);
+    S.meFetched = 0; applyQueuedStats();
+  }
+}
+addEventListener('online', () => {
+  if (S.localOnly || !S.user) boot();
+  else flushQueue().then(() => { if (S.user) route(); });
+  if (S.offlineShell !== 'ready') registerOfflineShell();
+  toast('رجع النت ✓');
+});
 addEventListener('offline', () => toast('ما في نت — الأذكار والمواقيت بعدها شغّالة 📿'));
 
 // ============ الدخول ============
@@ -197,7 +238,7 @@ function renderRecovery() {
     S.recovery = false; toast('تغيّرت كلمة السر ✓'); history.replaceState(null, '', location.pathname + '#home'); boot();
   };
 }
-function logout() { S.token = null; ['cache:me', 'queue'].forEach(k => localStorage.removeItem(k)); sb.auth.signOut({ scope: 'local' }).catch(() => {}); renderAuth(); }
+function logout() { Garden.reset(); clearInterval(S.timer); S.qio?.disconnect(); S.bootVersion = (S.bootVersion || 0) + 1; S.routeVersion = (S.routeVersion || 0) + 1; S.token = null; S.uid = null; S.user = null; S.stats = null; S.localOnly = false; S.meFetched = 0; S.meFlight = null; S.flushing = null; localStorage.removeItem('cache:me'); localStorage.removeItem('offline:owner'); sb?.auth.signOut({ scope: 'local' }).catch(() => {}); renderAuth(); }
 
 // ============ الموقع ============
 function detectLocation() {
@@ -232,7 +273,8 @@ async function enablePush() {
 async function pushOn() {
   if (NATIVE) { try { return (await NP.LN.checkPermissions()).display === 'granted'; } catch { return false; } }
   if (!pushSupported() || Notification.permission !== 'granted') return false;
-  const reg = await navigator.serviceWorker.ready; return !!(await reg.pushManager.getSubscription());
+  // getRegistration resolves even if the service worker failed to install.
+  const reg = await navigator.serviceWorker.getRegistration(); return !!(reg && await reg.pushManager.getSubscription());
 }
 
 // وعد ما بيعلق: إذا ما خلص بالوقت منكمّل بلاه
@@ -311,7 +353,8 @@ async function takeWidgetCompletions() {
   try {
     const { items } = await NP.Widget.takeCompletions();
     if (!items?.length) return;
-    localStorage.setItem('queue', JSON.stringify([...queue(), ...items]));
+    localStorage.setItem(accountKey('queue'), JSON.stringify([...queue(), ...items].filter((x, i, all) => all.findIndex(y => y.day === x.day && y.kind === x.kind) === i)));
+    for (const it of items) if (KINDS[it.kind]) Garden.recordDhikr(it.kind, adhkarFor(it.kind).reduce((sum, d) => sum + d.count, 0), it.day);
     for (const it of items) if (it.day === localDay() && S.stats?.today) S.stats.today[it.kind] = true;
     await flushQueue();
   } catch (e) { console.error('widget sync', e); }
@@ -386,7 +429,7 @@ async function nativeEnable() {
 }
 
 // ============ الرئيسية ============
-async function renderHome() {
+function renderHome() {
   const u = S.user, st = S.stats;
   const hour = new Date().getHours();
   const greet = hour < 12 ? 'صباح الخير' : 'مسا الخير';
@@ -398,6 +441,8 @@ async function renderHome() {
   </div></div>
   <div class="wrap pull">
     <div id="banners"></div>
+    <div id="offlineStatus" class="offline-state" role="status">${offlineStatusHtml()}</div>
+    ${Garden.homeCard()}
     <div class="card" id="timesCard"></div>
     <div class="card daycard" id="today"></div>
     <div class="adh">
@@ -418,11 +463,12 @@ async function renderHome() {
     <h2 class="sec">🏅 أوسمتك</h2>
     <div class="card">${badgesHtml(st)}</div>
   </div>`;
-  paintToday();
-  await renderBanners();
-  if (!navigator.onLine) $('#banners').insertAdjacentHTML('afterbegin', `<div class="banner" style="background:#eef2f7;border-color:#cfd9e6"><b>📶 إنت بلا نت</b>الأذكار والمواقيت شغّالين عادي، ويلّي بتقراه بينحفظ وبيتزامن لمّا يرجع النت.</div>`);
+  paintToday().catch(console.error);
+  renderBanners().catch(console.error);
   if (u.lat == null) { $('#timesCard').innerHTML = `<div class="empty">حدّد موقعك لنعرض مواقيت الصلاة 🕌<br><br><button class="btn" id="loc">📍 حدّد موقعي</button></div>`; $('#loc').onclick = async () => { try { await detectLocation(); toast('تم تحديد موقعك ✓'); route(); } catch (e) { toast(e.message); } }; $('#next').innerHTML = ''; return; }
-  S.times = { times: localPrayerTimes(0), tomorrowFajr: localPrayerTimes(1).fajr };
+  const todayTimes = localPrayerTimes(0), tomorrowTimes = localPrayerTimes(1);
+  if (!todayTimes || !tomorrowTimes) { $('#timesCard').innerHTML = '<div class="empty">مكتبة المواقيت مش محفوظة. افتح التطبيق مرّة مع النت ليتجهّز للاستخدام بلا نت.</div>'; return; }
+  S.times = { times: todayTimes, tomorrowFajr: tomorrowTimes.fajr };
   paintTimes();
 }
 function paintTimes() {
@@ -445,7 +491,7 @@ async function paintToday() {
   const box = $('#today'); if (!box) return;
   const occ = occasionToday(weekdayOf(0));
   try { await loadQuran(); } catch { box.remove(); return; }
-  if (!$('#today')) return;
+  if (!box.isConnected || $('#today') !== box) return;
   const tab = S.todayTab || 'ayah';
   const ay = pickOf(DAILY_AYAT), du = pickOf(DAILY_DUAS, 7), nm = pickOf(DAILY_NAMES);
   const qHtml = r => ayahRange(r).map(x => `${esc(x.t)} <span class="anum">﴿${arNum(x.a)}﴾</span>`).join(' ');
@@ -530,9 +576,11 @@ async function shareImage(o) {
 }
 
 async function renderBanners() {
-  const box = $('#banners'); let h = '';
+  const box = $('#banners'); if (!box) return; let h = '';
   if (isIOS && !standalone) h += `<div class="banner"><b>📲 نزّل التطبيق عالآيفون</b>اكبس زر المشاركة <b style="display:inline">⎋</b> تحت بسفاري، بعدين «إضافة إلى الشاشة الرئيسية». هيك بتوصلك الإشعارات (iOS 16.4 وطالع).</div>`;
-  else if (!(await pushOn())) h += `<div class="banner"><b>🔔 فعّل الإشعارات</b>لنذكّرك بمواقيت الصلاة، ونبعتلك إذا ما قريت الأذكار، وتوصلك تذكيرات أصحابك.<div style="margin-top:10px"><button class="btn sm" id="pushBtn">فعّل هلّق</button></div></div>`;
+  else if (!(await withTimeout(pushOn(), 1500))) h += `<div class="banner"><b>🔔 فعّل الإشعارات</b>لنذكّرك بمواقيت الصلاة، ونبعتلك إذا ما قريت الأذكار، وتوصلك تذكيرات أصحابك.<div style="margin-top:10px"><button class="btn sm" id="pushBtn">فعّل هلّق</button></div></div>`;
+  if (!box.isConnected || $('#banners') !== box) return;
+  if (!navigator.onLine) h = `<div class="banner"><b>📶 إنت بلا نت</b>الأذكار والمواقيت والحديقة شغّالين، والتقدّم بيتزامن لمّا يرجع النت.</div>` + h;
   if (S.deferredInstall) h += `<div class="banner" style="background:#e7f4ec;border-color:#bfe0cc"><b>📲 نزّل التطبيق</b>حطّو عالشاشة الرئيسية متل أي تطبيق.<div style="margin-top:10px"><button class="btn sm" id="instBtn">تنزيل</button></div></div>`;
   if (S.update) h = `<div class="banner" style="background:#e7f4ec;border-color:#bfe0cc"><b>🆕 في نسخة جديدة من ذِكر (${esc(S.update.v)})</b>فيها تحسينات وتصليحات. نزّلها وركّبها فوق القديمة، وما بيروح شي.<div style="margin-top:10px"><button class="btn sm" id="updBtn">نزّلها</button></div></div>` + h;
   box.innerHTML = h;
@@ -631,10 +679,10 @@ function updatePopup() {
 // ============ السبحة ============
 const TASBIH = ['سبحان الله', 'الحمد لله', 'الله أكبر', 'لا إله إلا الله', 'أستغفر الله', 'اللهم صلّ وسلّم على نبينا محمد', 'لا حول ولا قوة إلا بالله', 'سبحان الله وبحمده، سبحان الله العظيم'];
 function tasbihState() {
-  let st; try { st = JSON.parse(localStorage.getItem('tasbih') || '{}'); } catch { st = {}; }
+  let st; try { st = JSON.parse(localStorage.getItem(accountKey('tasbih')) || '{}'); } catch { st = {}; }
   return { i: 0, goal: 33, count: 0, totals: {}, ...st };
 }
-function tasbihSave(st) { localStorage.setItem('tasbih', JSON.stringify(st)); }
+function tasbihSave(st) { localStorage.setItem(accountKey('tasbih'), JSON.stringify(st)); }
 function tasbihToday() { return tasbihState().totals[localDay()] || 0; }
 function renderTasbih() {
   const st = tasbihState();
@@ -657,7 +705,7 @@ function renderTasbih() {
     const done = st.goal && st.count % st.goal === 0;
     if (navigator.vibrate) navigator.vibrate(done ? [60, 60, 60] : 10);
     if (done) toast(`ما شاء الله! خلّصت ${st.goal.toLocaleString('ar-EG')} 🤍`);
-    tasbihSave(st); upd();
+    tasbihSave(st); Garden.tasbih(); upd();
   };
   $('#tzReset').onclick = () => { st.count = 0; tasbihSave(st); upd(); };
   app.querySelectorAll('[data-i]').forEach(b => b.onclick = () => { st.i = +b.dataset.i; st.count = 0; tasbihSave(st); renderTasbih(); });
@@ -705,12 +753,12 @@ function renderQibla() {
 }
 
 // ============ قارئ الأذكار ============
-function progKey(kind) { return `prog:${kind}:${localDay()}`; }
+function progKey(kind) { return accountKey(`prog:${kind}:${localDay()}`); }
 function renderReader(kind) {
   const list = adhkarFor(kind);
   const prog = JSON.parse(localStorage.getItem(progKey(kind)) || '{}');
   const main = kind === 'morning' || kind === 'evening';
-  const isDone = main ? S.stats.today[kind] : !!localStorage.getItem(`xdone:${kind}:${localDay()}`);
+  const isDone = main ? S.stats.today[kind] : !!localStorage.getItem(accountKey(`xdone:${kind}:${localDay()}`));
   app.innerHTML = `
   <div class="rhead"><div class="wrap">
     <div class="row"><h1>${KINDS[kind].e} ${KINDS[kind].t}</h1>
@@ -741,39 +789,43 @@ function renderReader(kind) {
     const d = list.find(x => x.id === el.dataset.id); let left = prog[d.id] ?? d.count;
     if (left === 0) return;
     left--; prog[d.id] = left; localStorage.setItem(progKey(kind), JSON.stringify(prog));
+    Garden.recordDhikr(kind, list.reduce((sum, item) => sum + item.count - (prog[item.id] ?? item.count), 0));
     if (navigator.vibrate) navigator.vibrate(left === 0 ? [30, 40, 30] : 12);
     el.querySelector('.cnt').textContent = left === 0 ? '✓' : left;
-    if (left === 0) { el.classList.add('fin'); const nx = el.nextElementSibling; if (nx?.classList.contains('dk')) setTimeout(() => nx.scrollIntoView({ behavior: 'smooth', block: 'center' }), 250); }
+    if (left === 0) { el.classList.add('fin'); const nx = el.nextElementSibling; if (nx?.classList.contains('dk')) setTimeout(() => { if (nx.isConnected) nx.scrollIntoView({ behavior: 'smooth', block: 'center' }); }, 250); }
     if (upd() === 0) finish(kind);
   });
   $('#finish').onclick = () => finish(kind);
 }
 async function finish(kind) {
+  const list = $('#list'), bar = $('#pb'), account = S.uid, day = localDay();
+  if (!list || list.dataset.finishing) return;
+  list.dataset.finishing = '1';
   try {
+    Garden.recordDhikr(kind, adhkarFor(kind).reduce((sum, item) => sum + item.count, 0));
     if (!(kind === 'morning' || kind === 'evening')) {
-      localStorage.setItem(`xdone:${kind}:${localDay()}`, '1');
-      $('#list').innerHTML = `<div class="card celebrate" style="margin-top:16px"><div class="big">${KINDS[kind].e}</div><h3>${esc(cheer())}</h3>
-        <div style="display:flex;gap:8px;justify-content:center;margin-top:14px"><a class="btn" href="#home">الرئيسية</a></div></div>`;
-      $('#pb').style.width = '100%'; scrollTo({ top: 0, behavior: 'smooth' });
+      localStorage.setItem(accountKey(`xdone:${kind}:${day}`), '1');
+      list.innerHTML = `<div class="card celebrate" style="margin-top:16px"><div class="big">${KINDS[kind].e}</div><h3>الله يتقبّل منك 🤍</h3>
+        <p>🌱 تركت أثر حلو بحديقتك</p><div style="display:flex;gap:8px;justify-content:center;margin-top:14px"><a class="btn" href="#garden">شوف حديقتك</a><a class="btn ghost" href="#home">الرئيسية</a></div></div>`;
+      bar.style.width = '100%'; scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
     if (!S.stats.today[kind]) {
-      try { const r = await api('/complete', { method: 'POST', body: { kind } }); S.stats = r.stats; }
-      catch (e) {
-        if (!e.offline) throw e;
-        localStorage.setItem('queue', JSON.stringify([...queue(), { kind, day: localDay() }]));
-        S.stats.today[kind] = true; const w = S.stats.week[S.stats.week.length - 1]; if (w) w[kind] = true;
-        if (S.stats.today.morning && S.stats.today.evening) S.stats.streak++;
-        toast('انحفظت — رح تتزامن لمّا يرجع النت ✓');
-      }
+      const pending = queue(); if (!pending.some(x => x.kind === kind && x.day === day)) pending.push({ kind, day });
+      localStorage.setItem(accountKey('queue'), JSON.stringify(pending));
+      S.stats.today[kind] = true; const w = S.stats.week.find(x => x.day === day); if (w) w[kind] = true;
+      if (S.stats.today.morning && S.stats.today.evening) S.stats.streak++;
       cacheMe();
+      flushQueue();
     }
-    nativeSchedule();
-    $('#list').innerHTML = `<div class="card celebrate" style="margin-top:16px"><div class="big">${kind === 'morning' ? '🌅' : '🌙'}</div><h3>${esc(cheer())}</h3>
+    // Let navigation and the completion card paint before native scheduling work.
+    setTimeout(() => { if (S.uid === account) nativeSchedule(); }, 0);
+    const msgs = ['الله يتقبّل منك 🤍', 'تحصّنت بإذن الله 🛡️', 'ما شاء الله عليك! كمّل هيك ✨', 'سبقت الشيطان اليوم 💪'];
+    list.innerHTML = `<div class="card celebrate" style="margin-top:16px"><div class="big">${kind === 'morning' ? '🌅' : '🌙'}</div><h3>${esc(cheer())}</h3>
       <p style="color:var(--muted)">سلسلتك هلّق: 🔥 <b>${S.stats.streak}</b> يوم${S.stats.today.morning && S.stats.today.evening ? ' — خلّصت الصباح والمسا اليوم!' : ''}</p>
-      <div style="display:flex;gap:8px;justify-content:center;margin-top:14px"><a class="btn" href="#friends">ذكّر أصحابك 🤝</a><a class="btn ghost" href="#home">الرئيسية</a></div></div>`;
-    $('#pb').style.width = '100%'; scrollTo({ top: 0, behavior: 'smooth' });
-  } catch (e) { toast(e.message); }
+      <p>🌱 حديقتك عم تكبر معك</p><div style="display:flex;gap:8px;justify-content:center;margin-top:14px"><a class="btn" href="#garden">شوف حديقتك</a><a class="btn ghost" href="#home">الرئيسية</a></div></div>`;
+    bar.style.width = '100%'; scrollTo({ top: 0, behavior: 'smooth' });
+  } catch (e) { delete list.dataset.finishing; toast(e.message); }
 }
 
 // ============ الأصحاب ============
@@ -811,8 +863,10 @@ function shareText(text) {
   navigator.clipboard?.writeText(text).then(() => toast('انسخ ✓'));
 }
 async function loadGroups() {
+  const target = $('#gtabs'), version = S.routeVersion;
   let groups = [];
   try { groups = await api('/groups'); } catch (e) { console.error(e); }
+  if (!target?.isConnected || version !== S.routeVersion) return;
   S.groups = groups;
   if (S.group && !groups.find(g => g.id === S.group)) S.group = null;
   $('#gtabs').innerHTML = `<button class="chip ${!S.group ? 'on' : ''}" data-g="">👥 كل الأصحاب</button>` +
@@ -835,7 +889,9 @@ async function loadGroups() {
 }
 const weekCount = p => weekMonSun(p.week).reduce((a, d) => a + (d.morning ? 1 : 0) + (d.evening ? 1 : 0), 0);
 async function loadBoard() {
+  const target = $('#board'), version = S.routeVersion, group = S.group;
   const { people } = S.group ? await api(`/groups/${S.group}`) : await api('/dashboard');
+  if (!target?.isConnected || version !== S.routeVersion || group !== S.group) return;
   const medals = ['🥇', '🥈', '🥉'];
   if (S.sort === 'week') people.sort((a, b) => weekCount(b) - weekCount(a) || b.streak - a.streak);
   const champ = people.length > 1 && weekCount(people.reduce((a, b) => weekCount(b) > weekCount(a) ? b : a)) > 0 ? people.reduce((a, b) => weekCount(b) > weekCount(a) ? b : a).id : null;
@@ -866,7 +922,8 @@ function boardRow(p, i, medals, champ) {
 
 // ============ الإعدادات ============
 async function renderSettings() {
-  const u = S.user; const on = await pushOn();
+  const u = S.user, version = S.routeVersion; const on = await withTimeout(pushOn(), 1500);
+  if (version !== S.routeVersion || !S.user) return;
   app.innerHTML = `
   <div class="hero" style="padding-bottom:56px"><div class="wrap"><h1>⚙️ الإعدادات</h1><div class="sub" dir="ltr" style="text-align:right">${esc(S.email)}</div></div></div>
   <div class="wrap pull">
@@ -1026,13 +1083,28 @@ async function renderUpcoming() {
 }
 
 // ============ التنقّل ============
+async function refreshHome() {
+  if (!navigator.onLine || S.localOnly || !S.token || S.meFlight || Date.now() - (S.meFetched || 0) < 300000) return;
+  const account = S.uid, version = S.dataVersion, routeVersion = S.routeVersion, flight = {};
+  S.meFlight = flight; S.meFetched = Date.now();
+  try {
+    const r = await api('/me');
+    if (S.uid !== account || S.dataVersion !== version || !r.user) return;
+    S.user = r.user; S.stats = r.stats; alignStatsDay(); applyQueuedStats(); cacheMe();
+    if (S.routeVersion === routeVersion && (location.hash || '#home') === '#home') {
+      const top = window.scrollY; renderHome(); scrollTo(0, top);
+    }
+  } catch (e) { if (!e.offline && S.uid === account) console.error('home refresh', e); }
+  finally { if (S.meFlight === flight) S.meFlight = null; }
+}
 async function route() {
   if (!S.user) return;
   window.__booted = true;
-  // الشريط تحت لازم يكون موجود دايماً بعد الدخول
   $('#nav').classList.remove('hidden'); document.body.classList.remove('kb');
+  S.routeVersion = (S.routeVersion || 0) + 1;
+  alignStatsDay();
   const h = location.hash.slice(1) || 'home';
-  const tab = h.startsWith('read') ? 'read' : (h.startsWith('quran') || h.startsWith('tasmee3')) ? 'quran' : h;
+  const tab = h === 'garden' ? 'home' : h.startsWith('read') ? 'read' : (h.startsWith('quran') || h.startsWith('tasmee3')) ? 'quran' : h;
   if (S.qio) { S.qio.disconnect(); S.qio = null; }
   if (!h.startsWith('tasmee3') && typeof TS !== 'undefined' && TS.on) tsStop();
   S.qsn = 0;
@@ -1041,19 +1113,20 @@ async function route() {
   clearInterval(S.timer); scrollTo(0, 0);
   try {
     if (S.recovery) return renderRecovery();
+    if (h === 'garden') return Garden.render();
     if (h.startsWith('read-') && KINDS[h.slice(5)]) return renderReader(h.slice(5));
     if (h === 'tasbih') return renderTasbih();
     let qm;
+    if ((qm = h.match(/^tasmee3p-(\d+)$/))) return await renderTasmee3(0, 0, +qm[1]);
     if (h === 'quran') return await renderQuran();
     if ((qm = h.match(/^quran-(\d+)(?:-(\d+))?$/))) return await renderSurah(+qm[1], +(qm[2] || 1));
-    if ((qm = h.match(/^tasmee3p-(\d+)$/))) return await renderTasmee3(0, 0, +qm[1]);
     if ((qm = h.match(/^tasmee3(?:-(\d+)-(\d+))?$/))) return await renderTasmee3(qm[1] ? +qm[1] : 0, +(qm[2] || 1));
     if (h === 'qibla') return renderQibla();
     if ((h === 'friends' || h === 'settings') && !navigator.onLine) return renderNeedNet(h === 'friends' ? '🤝 الأصحاب' : '⚙️ الإعدادات');
     if (h === 'friends') return await renderFriends();
     if (h === 'settings') return await renderSettings();
-    try { const r = await api('/me'); S.user = r.user; S.stats = r.stats; cacheMe(); } catch (e) { if (!e.offline) throw e; }
-    return await renderHome();
+    renderHome();
+    refreshHome();
   } catch (e) { if (e.offline && (h === 'friends' || h === 'settings')) return renderNeedNet(h === 'friends' ? '🤝 الأصحاب' : '⚙️ الإعدادات'); toast(e.message); }
 }
 function renderNeedNet(title) {
@@ -1078,36 +1151,141 @@ addEventListener('orientationchange', () => { kbMaxH = 0; setTimeout(kbCheck, 40
 addEventListener('beforeinstallprompt', e => { e.preventDefault(); S.deferredInstall = e; if ((location.hash || '#home') === '#home' && $('#banners')) renderBanners(); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden && S.user) { checkUpdate(); if ((location.hash || '#home') === '#home') route(); } });
 
-async function boot() {
-  if (!NATIVE && 'serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
-  await withTimeout(nativeInit(), 6000);
-  if (!CFG.SUPABASE_URL || CFG.SUPABASE_URL.includes('XXXX')) { window.__booted = true; app.innerHTML = `<div class="auth"><div class="wrap"><div class="card empty">⚙️ لازم تعبّي <b>config.js</b> بمعلومات Supabase (شوف دليل التنصيب)</div></div></div>`; return; }
-  const { data: { session } } = await sb.auth.getSession();
-  if (!session) return renderAuth(new URLSearchParams(location.search).get('invite') ? 'register' : 'login');
-  S.token = session.access_token; S.uid = session.user.id; S.email = session.user.email || '';
-  try {
-    try { const r = await api('/me'); if (!r.user) throw new Error('ما لقينا حسابك'); S.user = r.user; S.stats = r.stats; cacheMe(); }
-    catch (e) {
-      const c = JSON.parse(localStorage.getItem('cache:me') || 'null');
-      if (!e.offline || !c) throw e;
-      S.user = c.user; S.stats = c.stats;
-      $('#nav').classList.remove('hidden'); nativeSchedule(); route(); return checkUpdate();
-    }
-    await withTimeout(takeWidgetCompletions(), 4000);
-    flushQueue();
-    nativeSchedule();
-    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
-    if (tz && tz !== S.user.tz) S.user = (await api('/me', { method: 'PUT', body: { tz } })).user;
-    const inv = new URLSearchParams(location.search).get('invite') || localStorage.getItem('invite');
-    if (inv) { localStorage.removeItem('invite'); api('/friends', { method: 'POST', body: { code: inv } }).then(x => toast(`انضاف ${x.friend.name} ✓`)).catch(() => {}); }
-    $('#nav').classList.remove('hidden');
-    if (location.search) history.replaceState(null, '', location.pathname + (location.hash || '#home'));
-    route();
-    checkUpdate();
-  } catch (e) { window.__booted = true; app.innerHTML = `<div class="auth"><div class="wrap"><div class="card empty">📶 ${esc(e.message)}<br><br><button class="btn" onclick="location.reload()">جرّب مرّة تانية</button> <button class="btn ghost" id="lo">خروج</button></div></div></div>`; const lo = $('#lo'); if (lo) lo.onclick = logout; }
+function offlineStatusHtml() {
+  if (NATIVE) return '';
+  if (S.offlineShell === 'ready') return '✓ ملفات القراءة والحديقة محفوظة للاستخدام بلا نت';
+  if (S.offlineShell === 'failed') return '⚠ ما اكتمل حفظ الملفات بلا نت. افتح التطبيق مع النت وأعد تحميله.';
+  return 'عم نجهّز ملفات القراءة للاستخدام بلا نت…';
 }
-sb.auth.onAuthStateChange((ev, session) => {
-  if (session) { S.token = session.access_token; S.uid = session.user.id; }
+function setOfflineShell(status) {
+  S.offlineShell = status;
+  const el = $('#offlineStatus'); if (el) el.innerHTML = offlineStatusHtml();
+}
+async function registerOfflineShell() {
+  if (NATIVE || S.shellRegistering) return;
+  if (!('serviceWorker' in navigator)) { setOfflineShell('failed'); return; }
+  S.shellRegistering = true; setOfflineShell('saving');
+  try {
+    const reg = await networkDeadline(navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }), 12000);
+    const check = worker => {
+      if (!worker) return;
+      const channel = new MessageChannel();
+      const timeout = setTimeout(() => { channel.port1.close(); setOfflineShell('failed'); }, 4000);
+      channel.port1.onmessage = e => {
+        clearTimeout(timeout); channel.port1.close();
+        setOfflineShell(e.data?.ready && e.data?.version === 'thikr-v10-merged' ? 'ready' : 'failed');
+      };
+      worker.postMessage({ type: 'OFFLINE_STATUS' }, [channel.port2]);
+    };
+    const watch = worker => {
+      if (!worker) return;
+      worker.addEventListener('statechange', () => {
+        if (worker.state === 'activated') check(worker);
+        else if (worker.state === 'redundant') setOfflineShell('failed');
+      });
+      if (worker.state === 'activated') check(worker);
+    };
+    if (reg.installing || reg.waiting) watch(reg.installing || reg.waiting);
+    else check(reg.active);
+    reg.addEventListener('updatefound', () => { setOfflineShell('saving'); watch(reg.installing); });
+  } catch (e) { setOfflineShell('failed'); console.error('offline setup', e); }
+  finally { S.shellRegistering = false; }
+}
+// Unlike an auth refresh, opening already saved reading content must not wait on
+// the network. A cached account is local-only until the SDK confirms its session.
+function restoreLocalAccount() {
+  const c = cachedMe(); if (!c) return false;
+  Object.assign(S, { uid: c.uid, email: c.email || '', user: c.user, stats: c.stats, token: null, localOnly: true, meFetched: 0 });
+  migrateAccountStorage(); Garden.init(S.uid); applyQueuedStats(); $('#nav').classList.remove('hidden'); route();
+  return true;
+}
+function networkDeadline(promise, ms = 8000) {
+  let timeout;
+  return Promise.race([promise, new Promise((_, reject) => { timeout = setTimeout(() => reject(new Offline()), ms); })]).finally(() => clearTimeout(timeout));
+}
+function renderOfflineStart() {
+  window.__booted = true; $('#nav').classList.add('hidden');
+  app.innerHTML = '<div class="auth"><div class="wrap"><div class="card empty">📶 ما في حساب محفوظ على هالجهاز بعد.<br>افتح التطبيق وسجّل دخول مرّة مع النت، واستنّى علامة «محفوظة للاستخدام بلا نت».<br><br><button class="btn" id="offlineRetry">حاول من جديد</button></div></div></div>';
+  $('#offlineRetry').onclick = boot;
+}
+function migrateAccountStorage() {
+  // Preserve this installation's old local progress only for its known owner.
+  try {
+    const c = JSON.parse(localStorage.getItem('cache:me') || 'null');
+    if (!localStorage.getItem('account-storage-owner') && (c?.uid || c?.user?.id) === S.uid) {
+      for (const k of Object.keys(localStorage)) if (/^(queue|tasbih|q:.+|prog:[^:]+:\d{4}-\d{2}-\d{2}|xdone:[^:]+:\d{4}-\d{2}-\d{2})$/.test(k) && !localStorage.getItem(accountKey(k))) localStorage.setItem(accountKey(k), localStorage.getItem(k));
+      localStorage.setItem('account-storage-owner', S.uid);
+    }
+  } catch {}
+}
+async function boot() {
+  const attempt = S.bootVersion = (S.bootVersion || 0) + 1;
+  registerOfflineShell();
+  if (!S.nativeStarted) { S.nativeStarted = true; withTimeout(nativeInit(), 6000); }
+  const restored = restoreLocalAccount();
+  if (restored) { migrateAccountStorage(); setTimeout(() => { if (S.bootVersion === attempt) nativeSchedule(); }, 0); }
+  if (!navigator.onLine) { if (!restored) renderOfflineStart(); return; }
+  if (!sb || !CFG.SUPABASE_URL || CFG.SUPABASE_URL.includes('XXXX')) {
+    if (restored) return;
+    window.__booted = true; app.innerHTML = '<div class="auth"><div class="wrap"><div class="card empty">⚙️ تأكّد من وجود config.js ومكتبات vendor ومعلومات Supabase قبل نشر التطبيق.</div></div></div>'; return;
+  }
+  try {
+    const auth = await networkDeadline(sb.auth.getSession());
+    if (S.bootVersion !== attempt) return;
+    if (auth.error) throw auth.error;
+    const session = auth.data?.session;
+    if (!session) { logout(); return; }
+    const account = session.user.id, previousAccount = S.user?.id || S.uid;
+    if (previousAccount && previousAccount !== account) {
+      Garden.reset(); S.user = null; S.stats = null; clearInterval(S.timer); S.qio?.disconnect();
+      S.routeVersion = (S.routeVersion || 0) + 1;
+      $('#nav').classList.add('hidden'); app.innerHTML = '<div class="empty">عم نحمّل حسابك…</div>';
+    }
+    S.token = session.access_token; S.uid = account; S.email = session.user.email || ''; S.localOnly = false;
+    try { localStorage.setItem('offline:owner', account); } catch {}
+    migrateAccountStorage();
+    const version = S.dataVersion, routeVersion = S.routeVersion;
+    let r;
+    try { r = await networkDeadline(api('/me')); }
+    catch (e) {
+      // Keep only the same account's saved reading view. No fallback across users.
+      if (S.bootVersion !== attempt || S.uid !== account) return;
+      if (!S.user || previousAccount !== account) throw e;
+      if (!isNetErr(e) && !e.offline) throw e;
+      S.localOnly = true; return;
+    }
+    if (S.bootVersion !== attempt || S.uid !== account) return;
+    if (!r.user || (r.user.id && r.user.id !== account)) throw new Error('ما لقينا حسابك');
+    S.user = r.user;
+    if (!S.stats || S.dataVersion === version) S.stats = r.stats;
+    S.meFetched = Date.now(); applyQueuedStats(); cacheMe();
+    Garden.init(S.uid);
+    Garden.resumeSync();
+    $('#nav').classList.remove('hidden');
+    const inv = new URLSearchParams(location.search).get('invite') || localStorage.getItem('invite');
+    if (location.search) history.replaceState(null, '', location.pathname + (location.hash || '#home'));
+    // Do not jump back or reset a reader that was used while auth was refreshing.
+    if (!restored || previousAccount !== account || (S.routeVersion === routeVersion && (location.hash || '#home') === '#home')) route();
+    withTimeout(takeWidgetCompletions(), 4000);
+    flushQueue();
+    setTimeout(() => { if (S.uid === account) nativeSchedule(); }, 0);
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    if (tz && tz !== S.user.tz) api('/me', { method: 'PUT', body: { tz } }).then(x => { if (S.uid === account) { S.user = x.user; cacheMe(); } }).catch(() => {});
+    if (inv) { localStorage.removeItem('invite'); api('/friends', { method: 'POST', body: { code: inv } }).then(x => toast(`انضاف ${x.friend.name} ✓`)).catch(() => {}); }
+    checkUpdate();
+  } catch (e) {
+    if (S.bootVersion !== attempt) return;
+    if (restored && S.user && cachedMe(S.uid) && (isNetErr(e) || e.offline)) { S.localOnly = true; return; }
+    window.__booted = true; app.innerHTML = `<div class="auth"><div class="wrap"><div class="card empty">📶 ${esc(e.message)}<br><br><button class="btn" onclick="location.reload()">جرّب مرّة تانية</button> <button class="btn ghost" id="lo">خروج</button></div></div></div>`; const lo = $('#lo'); if (lo) lo.onclick = logout;
+  }
+}
+sb?.auth.onAuthStateChange((ev, session) => {
+  if (session) {
+    // Record the selected identity before its profile arrives, preventing a stale
+    // previous-account profile from being used during a later offline launch.
+    try { localStorage.setItem('offline:owner', session.user.id); } catch {}
+    if (!S.localOnly || S.uid === session.user.id) { S.token = session.access_token; S.uid = session.user.id; }
+  }
   if (ev === 'PASSWORD_RECOVERY') { S.recovery = true; setTimeout(renderRecovery, 0); }
 });
 boot();
