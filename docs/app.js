@@ -1173,7 +1173,7 @@ async function registerOfflineShell() {
       const timeout = setTimeout(() => { channel.port1.close(); setOfflineShell('failed'); }, 4000);
       channel.port1.onmessage = e => {
         clearTimeout(timeout); channel.port1.close();
-        setOfflineShell(e.data?.ready && e.data?.version === 'thikr-v19-natural-river' ? 'ready' : 'failed');
+        setOfflineShell(e.data?.ready && e.data?.version === 'thikr-v20-soft-finish' ? 'ready' : 'failed');
       };
       worker.postMessage({ type: 'OFFLINE_STATUS' }, [channel.port2]);
     };
