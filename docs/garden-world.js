@@ -75,6 +75,7 @@
       }else{
         selected=i;const growth=plotProgress(points,district,i);
         onSelect(detail,{district,plot:selected,growth,title:name(district)+' — مساحة '+(i+1).toLocaleString('ar-EG')});
+        detail.scrollIntoView({block:'start',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});
       }
     }
     tiles.onclick=e=>{const tile=e.target.closest('[data-tile]');if(tile&&(!moved||e.detail===0))select(+tile.dataset.tile);};
