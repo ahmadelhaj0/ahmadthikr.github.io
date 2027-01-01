@@ -72,13 +72,14 @@
 .world-land-art{display:block;width:100%;height:auto}
 .plot-illustration{overflow:hidden;padding:0!important}.plot-illustration .world-land-art{max-height:450px!important;transform:scale(1.065);transform-origin:50% 48%}.plot-stage{z-index:1}
 .land-fish,.land-splash,.land-fox,.land-bear{opacity:0}
+@media(prefers-reduced-motion:no-preference){.plot-illustration .land-river-streak{animation:river-current 9s linear infinite}.plot-illustration .land-bank-ripples{animation:land-shimmer 4.5s ease-in-out infinite}.plot-illustration .land-reflection{animation:river-reflection 8s ease-in-out infinite}@keyframes river-current{from{stroke-dashoffset:0}to{stroke-dashoffset:-78}}@keyframes river-reflection{0%,100%{opacity:.1}50%{opacity:.35}}}
 @media(prefers-reduced-motion:no-preference){
- .plot-illustration .land-tree-sway{transform-box:fill-box;transform-origin:50% 100%;animation:land-tree-sway 7s ease-in-out infinite alternate}
+ .plot-illustration .land-tree-sway{transform-box:fill-box;transform-origin:50% 100%;animation:land-tree-sway 5.5s ease-in-out infinite alternate}
  .plot-illustration .land-fish{animation:fish-visit 36s linear 6s infinite}
  .plot-illustration .land-splash{animation:fish-splash 36s linear 6s infinite}
  .plot-illustration .land-fox{animation:fox-visit 113s linear 35s infinite}
  .plot-illustration .land-bear{animation:bear-visit 179s linear 95s infinite}
- @keyframes land-tree-sway{from{transform:rotate(-2deg)}to{transform:rotate(2deg)}}
+ @keyframes land-tree-sway{from{transform:rotate(-3.5deg)}to{transform:rotate(3.5deg)}}
  @keyframes fish-visit{0%{opacity:0;transform:translate(-8px,2px) rotate(-40deg)}.5%{opacity:1}2%{opacity:1;transform:translate(0,-19px) rotate(0deg)}4%{opacity:1;transform:translate(10px,0) rotate(45deg)}4.5%,100%{opacity:0;transform:translate(10px,3px)}}
  @keyframes fish-splash{0%,3.8%{opacity:0;transform:translateX(10px) scale(.2)}4%{opacity:.8;transform:translateX(10px) scale(.3)}7%{opacity:0;transform:translateX(10px) scale(1.2)}100%{opacity:0}}
  @keyframes fox-visit{0%{opacity:0;transform:translate(0,0)}.5%{opacity:1}2%{transform:translate(28px,12px)}4%{transform:translate(65px,29px)}6%{opacity:1;transform:translate(105px,34px)}7%,100%{opacity:0;transform:translate(116px,30px)}}
@@ -89,16 +90,16 @@
 .plot-showcase{box-shadow:0 18px 35px #294f3012,0 2px 5px #294f3009}
 .world-night .plot-illustration:after{background:radial-gradient(ellipse at 80% 12%,#e5e7c00c,transparent 65%)}
 @media(prefers-reduced-motion:no-preference){
- .plot-illustration .land-cloud{animation:land-drift 16s ease-in-out infinite alternate}
+ .plot-illustration .land-cloud{animation:land-drift 11s ease-in-out infinite alternate}
  .plot-illustration .land-birds{animation:land-drift 30s ease-in-out infinite alternate-reverse}
  .plot-illustration .land-water{animation:land-shimmer 7s ease-in-out infinite}
  .plot-illustration .land-stars{animation:land-glow 11s ease-in-out infinite}
  .plot-illustration .land-fireflies circle{animation:land-glow 8s ease-in-out infinite}.plot-illustration .land-fireflies circle:nth-child(2){animation-delay:-3s}.plot-illustration .land-fireflies circle:nth-child(3){animation-delay:-5s}
- .plot-illustration [data-growth=tree]>ellipse:not(:first-child){transform-box:fill-box;transform-origin:50% 100%;animation:land-leaves 6s ease-in-out infinite alternate}
+ .plot-illustration [data-growth=tree] .land-tree-sway>ellipse:not(:first-child){transform-box:fill-box;transform-origin:50% 100%;animation:land-leaves 5s ease-in-out infinite alternate}
  .plot-illustration .land-butterfly path:first-child{transform-box:fill-box;transform-origin:50% 50%;animation:land-wings 5s ease-in-out infinite}
  .plot-illustration [data-growth=complete]>ellipse:nth-child(3){animation:land-shimmer 6s ease-in-out infinite}
  .plot-illustration.is-still *{animation-play-state:paused!important}
- @keyframes land-drift{from{transform:translateX(-7px)}to{transform:translateX(10px)}}
+ @keyframes land-drift{from{transform:translateX(-12px)}to{transform:translateX(10px)}}
  @keyframes land-shimmer{0%,100%{opacity:.3}50%{opacity:.85}}
  @keyframes land-glow{0%,100%{opacity:.3}50%{opacity:.85}}
  @keyframes land-leaves{from{transform:rotate(-3deg)}to{transform:rotate(3deg)}}
@@ -121,4 +122,4 @@
 .world-night .world-detail:not(:empty){background:linear-gradient(180deg,#24423b,#1a3731)}.world-night .plot-showcase{background:#24483d;border-color:#60846a;color:#ecf1dd}.world-night .plot-title{border-color:#3f6250}.world-night .plot-eyebrow{color:#b4caa4}.world-night .plot-number{background:#385b48;border-color:#69846b;color:#e7dcb6}.world-night .plot-illustration{background:#193b3b}.world-night .plot-stage{background:#294c40ed;color:#f1e4c0;border-color:#718968}
 @media(prefers-reduced-motion:no-preference){.plot-showcase{animation:plot-arrive .25s ease-out}@keyframes plot-arrive{from{opacity:.5}to{opacity:1}}}
 
-@media(prefers-reduced-motion:no-preference){.plot-illustration .land-cloud-near{animation:land-drift 14s ease-in-out infinite alternate;animation-delay:-7s}.plot-illustration .land-flow{animation:land-flow 6s linear infinite}@keyframes land-flow{from{stroke-dashoffset:0}to{stroke-dashoffset:-44}}}
+@media(prefers-reduced-motion:no-preference){.plot-illustration .land-cloud-near{animation:land-drift 12s ease-in-out infinite alternate;animation-delay:-7s}.plot-illustration .land-flow{animation:land-flow 6s linear infinite}@keyframes land-flow{from{stroke-dashoffset:0}to{stroke-dashoffset:-44}}}
