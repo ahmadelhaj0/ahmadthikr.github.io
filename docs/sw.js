@@ -1,5 +1,5 @@
 // Service Worker — تشغيل بدون نت + استقبال الإشعارات
-const CACHE = 'thikr-v17-visible-motion';
+const CACHE = 'thikr-v18-living-land';
 const asset = path => new URL(path, self.registration.scope).href;
 // Only a complete usable shell may replace the previous version. Missing optional
 // icons/manifest/Capacitor must never reject the whole offline installation.
