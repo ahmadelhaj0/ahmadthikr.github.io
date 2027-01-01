@@ -1,5 +1,5 @@
 // Service Worker — تشغيل بدون نت + استقبال الإشعارات
-const CACHE = 'thikr-v16-calm-garden';
+const CACHE = 'thikr-v17-visible-motion';
 const asset = path => new URL(path, self.registration.scope).href;
 // Only a complete usable shell may replace the previous version. Missing optional
 // icons/manifest/Capacitor must never reject the whole offline installation.
