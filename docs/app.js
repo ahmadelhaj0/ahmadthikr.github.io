@@ -580,7 +580,7 @@ async function renderBanners() {
   if (isIOS && !standalone) h += `<div class="banner"><b>📲 نزّل التطبيق عالآيفون</b>اكبس زر المشاركة <b style="display:inline">⎋</b> تحت بسفاري، بعدين «إضافة إلى الشاشة الرئيسية». هيك بتوصلك الإشعارات (iOS 16.4 وطالع).</div>`;
   else if (!(await withTimeout(pushOn(), 1500))) h += `<div class="banner"><b>🔔 فعّل الإشعارات</b>لنذكّرك بمواقيت الصلاة، ونبعتلك إذا ما قريت الأذكار، وتوصلك تذكيرات أصحابك.<div style="margin-top:10px"><button class="btn sm" id="pushBtn">فعّل هلّق</button></div></div>`;
   if (!box.isConnected || $('#banners') !== box) return;
-  if (!navigator.onLine) h = `<div class="banner"><b>📶 إنت بلا نت</b>الأذكار والمواقيت والحديقة شغّالين، والتقدّم بيتزامن لمّا يرجع النت.</div>` + h;
+  if (!navigator.onLine) h = `<div class="banner"><b>📶 إنت بلا نت</b>الأذكار والمواقيت والحديقة شغّالين. إتمام الأذكار بيتزامن لمّا يرجع النت، والحديقة بتنحفظ على هالجهاز فقط.</div>` + h;
   if (S.deferredInstall) h += `<div class="banner" style="background:#e7f4ec;border-color:#bfe0cc"><b>📲 نزّل التطبيق</b>حطّو عالشاشة الرئيسية متل أي تطبيق.<div style="margin-top:10px"><button class="btn sm" id="instBtn">تنزيل</button></div></div>`;
   if (S.update) h = `<div class="banner" style="background:#e7f4ec;border-color:#bfe0cc"><b>🆕 في نسخة جديدة من ذِكر (${esc(S.update.v)})</b>فيها تحسينات وتصليحات. نزّلها وركّبها فوق القديمة، وما بيروح شي.<div style="margin-top:10px"><button class="btn sm" id="updBtn">نزّلها</button></div></div>` + h;
   box.innerHTML = h;
@@ -1173,7 +1173,7 @@ async function registerOfflineShell() {
       const timeout = setTimeout(() => { channel.port1.close(); setOfflineShell('failed'); }, 4000);
       channel.port1.onmessage = e => {
         clearTimeout(timeout); channel.port1.close();
-        setOfflineShell(e.data?.ready && e.data?.version === 'thikr-v10-merged' ? 'ready' : 'failed');
+        setOfflineShell(e.data?.ready && e.data?.version === 'thikr-v11-local-world' ? 'ready' : 'failed');
       };
       worker.postMessage({ type: 'OFFLINE_STATUS' }, [channel.port2]);
     };

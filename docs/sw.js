@@ -1,9 +1,9 @@
 // Service Worker — تشغيل بدون نت + استقبال الإشعارات
-const CACHE = 'thikr-v10-merged';
+const CACHE = 'thikr-v11-local-world';
 const asset = path => new URL(path, self.registration.scope).href;
 // Only a complete usable shell may replace the previous version. Missing optional
 // icons/manifest/Capacitor must never reject the whole offline installation.
-const CORE = ['daily.js', 'quran/pages.json', 'fonts/hafs.18.woff2', 'index.html', 'style.css', 'garden.css', 'app.js', 'adhkar.js', 'quran.js', 'garden.js', 'quran/quran.json', 'fonts/amiri-quran-arabic-400-normal.woff2', 'config.js', 'vendor/adhan.js', 'vendor/supabase.js'].map(asset);
+const CORE = ['garden-world.js', 'daily.js', 'quran/pages.json', 'fonts/hafs.18.woff2', 'index.html', 'style.css', 'garden.css', 'app.js', 'adhkar.js', 'quran.js', 'garden.js', 'quran/quran.json', 'fonts/amiri-quran-arabic-400-normal.woff2', 'config.js', 'vendor/adhan.js', 'vendor/supabase.js'].map(asset);
 const OPTIONAL = ["quran/reciters.json","quran/timing-abdulbasit.json","quran/timing-alafasy.json","quran/timing-ayyoub.json","quran/timing-husary.json","quran/timing-islamsobhi.json","quran/timing-minshawi.json","quran/timing-shatri.json", 'vendor/capacitor.js', 'icons/badge-96.png', 'manifest.json', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'].map(asset);
 const STATIC = new Set([...CORE, ...OPTIONAL]);
 const unavailable = () => new Response('This file is not available offline.', { status: 503, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });

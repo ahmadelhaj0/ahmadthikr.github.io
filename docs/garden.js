@@ -2,17 +2,34 @@
 (function (root) {
   'use strict';
   const SYNC_MS = 120000;
-  const MAX = 1000000000;
+  const MAX = 1000000000000;
   const num = n => Number.isSafeInteger(n) && n >= 0 ? n : 0;
   const blank = () => ({ version: 1, quran: 0, dhikr: 0, otherQuran: 0, otherDhikr: 0, days: {}, dirty: false, synced: 0, night: false });
   function normalize(value) {
-    const s = { ...blank(), ...(value && typeof value === 'object' ? value : {}) };
-    for (const k of ['quran', 'dhikr', 'otherQuran', 'otherDhikr', 'synced']) s[k] = num(s[k]);
-    s.quran = Math.min(s.quran, MAX); s.dhikr = Math.min(s.dhikr, MAX);
+    const s = blank();
+    for (const k of ['quran', 'dhikr', 'otherQuran', 'otherDhikr']) s[k] = Math.min(MAX,num(value?.[k]));
+    s.night = value?.night === true;
     // Timestamps are larger than activity counters.
     s.synced = Number.isSafeInteger(value?.synced) && value.synced > 0 ? value.synced : 0;
-    s.days = s.days && typeof s.days === 'object' && !Array.isArray(s.days) ? s.days : {};
+    const days=value?.days;
+    if(days && typeof days==='object' && !Array.isArray(days)) for(const day of Object.keys(days).filter(k=>/^\d{4}-\d{2}-\d{2}$/.test(k)).sort().slice(-31)) {
+      const v=days[day]; if(!v || typeof v!=='object') continue;
+      const d={q:typeof v.q==='string' && /^[0-9a-f]{0,1559}$/.test(v.q)?v.q:'',d:{}};
+      for(const k of ['morning','evening','prayer','sleep','wake'])if(num(v.d?.[k]))d.d[k]=Math.min(MAX,num(v.d[k]));
+      s.days[day]=d;
+    }
     return s;
+  }
+  function mergeBackup(current, backup) {
+    const a=normalize(current),b=normalize(backup);
+    for(const k of ['quran','dhikr','otherQuran','otherDhikr'])a[k]=Math.max(a[k],b[k]);
+    for(const day of Object.keys(b.days)){
+      const x=a.days[day] || {q:'',d:{}},y=b.days[day];
+      x.q=Array.from({length:Math.max(x.q.length,y.q.length)},(_,i)=>((parseInt(x.q[i]||'0',16))|(parseInt(y.q[i]||'0',16))).toString(16)).join('');
+      for(const k of Object.keys(y.d))x.d[k]=Math.max(x.d[k]||0,y.d[k]);
+      a.days[day]=x;
+    }
+    return normalize(a);
   }
   function dayState(s, day) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return null;
@@ -109,14 +126,14 @@
   }
 
   // Pure functions are also used by the dependency-free regression tests.
-  if (typeof module !== 'undefined' && module.exports) module.exports = { blank, normalize, creditQuran, creditDhikr, metrics, scene, SYNC_MS };
+  if (typeof module !== 'undefined' && module.exports) module.exports = { blank, normalize, mergeBackup, creditQuran, creditDhikr, metrics, scene, SYNC_MS };
   if (!root?.document) return;
-  let uid = null, state = blank(), device = null, timer = null, inflight = null, lastAttempt = 0, unavailable = false, storageWarned = false;
+  let uid = null, state = blank(), storageWarned = false, worldView = {}, worldCleanup = null;
   const read = key => { try { return JSON.parse(localStorage.getItem(key)); } catch { return null; } };
-  const write = (key, value) => { try { localStorage.setItem(key, JSON.stringify(value)); return true; } catch { if (!storageWarned) { storageWarned = true; toast('مساحة الحفظ ممتلئة؛ خلّي التطبيق مفتوح ليتزامن تقدّم الحديقة'); } return false; } };
+  const write = (key, value) => { try { localStorage.setItem(key, JSON.stringify(value)); return true; } catch { if (!storageWarned) { storageWarned = true; toast('تعذّر الحفظ على الجهاز؛ صدّر نسخة احتياطية من صفحة الحديقة قبل الإغلاق'); } return false; } };
   const key = () => 'garden:v1:' + uid;
   const n = value => value.toLocaleString('ar-EG');
-  function persist() { if (uid) write(key(), state); }
+  function persist() { return uid ? write(key(), state) : false; }
   function absorbStored() {
     const saved = normalize(read(key()));
     if (saved.quran >= state.quran && saved.dhikr >= state.dhikr) {
@@ -143,84 +160,71 @@
     return locked(account, work)
       .catch(e => { console.error('garden save', e); toast('تعذّر حفظ تقدّم الحديقة، جرّب مرّة تانية'); return 0; });
   }
-  function status() { return unavailable === '54000' ? 'محفوظة على هالجهاز · وصلت لحدّ الأجهزة بالمزامنة' : unavailable ? 'محفوظة على هالجهاز · المزامنة بحاجة لتفعيل' : state.dirty ? 'محفوظة على هالجهاز · بانتظار المزامنة' : state.synced ? 'تقدّمك محفوظ بحسابك' : 'حديقتك جاهزة لتنمو'; }
-  function paintStatus() { const el = document.getElementById('gardenSync'); if (el) el.textContent = status(); }
-  function schedule() {
-    if (!uid || !state.dirty || unavailable || timer) return;
-    timer = setTimeout(() => { timer = null; sync(); }, Math.max(SYNC_MS, lastAttempt + SYNC_MS - Date.now()));
-  }
-  function changed() { persist(); schedule(); }
+  function status() { return storageWarned ? '⚠ تعذّر الحفظ على الجهاز. صدّر نسخة احتياطية الآن.' : 'محفوظة على هالجهاز فقط · الحديقة لا تتصل بـ Supabase'; }
+  function changed() { state.dirty = false; persist(); }
   function init(id) {
     if (!id || uid === id) return;
-    reset(); uid = id;
-    state = normalize(read(key()));
-    device = read('garden:device');
-    if (typeof device !== 'string' || !/^[0-9a-f-]{36}$/i.test(device)) {
-      device = crypto.randomUUID();
-      write('garden:device', device);
-    }
-    // A read/merge at login; subsequent writes only follow actual reading activity.
-    sync(true);
+    reset(); uid = id; state = normalize(read(key())); state.dirty = false;
+    persist();
   }
-  function reset() { clearTimeout(timer); timer = null; uid = null; state = blank(); device = null; inflight = null; lastAttempt = 0; unavailable = false; }
-  async function sync(initial = false) {
-    if (!uid || !navigator.onLine || !S.token || S.localOnly || unavailable || inflight || (!initial && !state.dirty)) return;
-    if (initial && lastAttempt && Date.now() - lastAttempt < SYNC_MS) { schedule(); return; }
-    if (!initial && Date.now() - lastAttempt < SYNC_MS) { schedule(); return; }
-    const account = uid, current = state, sent = { quran: state.quran, dhikr: state.dhikr };
-    const flight = {}; inflight = flight; lastAttempt = Date.now();
-    try {
-      const { data, error } = await sb.rpc('sync_garden', { device_id: device, quran_total: sent.quran, dhikr_total: sent.dhikr });
-      if (account !== uid || current !== state) return;
-      if (error) {
-        if (['PGRST202', '42883', '54000'].includes(error.code)) unavailable = error.code;
-        return;
-      }
-      if (!data || !Number.isSafeInteger(data.quran) || !Number.isSafeInteger(data.dhikr)) return;
-      // The server returns sums and this device's monotonic counters. New taps
-      // during the request remain pending; retrying a snapshot cannot duplicate it.
-      await locked(account, () => {
-        if (account !== uid || current !== state) return;
-        absorbStored();
-        state.quran = Math.max(state.quran, num(data.device_quran));
-        state.dhikr = Math.max(state.dhikr, num(data.device_dhikr));
-        state.otherQuran = Math.max(0, data.quran - num(data.device_quran));
-        state.otherDhikr = Math.max(0, data.dhikr - num(data.device_dhikr));
-        state.synced = Date.now();
-        state.dirty = state.quran > num(data.device_quran) || state.dhikr > num(data.device_dhikr);
-        persist();
-      });
-      if (account !== uid || current !== state) return;
-      refreshView();
-    } catch { /* Local progress remains pending; a later batch retries it. */ }
-    finally { if (inflight === flight) { inflight = null; paintStatus(); if (state.dirty && !document.hidden) schedule(); } }
-  }
+  function reset() { worldCleanup?.(); worldCleanup=null; worldView={}; uid = null; state = blank(); storageWarned = false; }
   function homeCard() {
     const m = metrics(state);
     return `<a class="garden-home" id="homeGarden" href="#garden" aria-label="افتح حديقتك، ${m.stage.name}"><div class="garden-home-copy"><span class="garden-eyebrow">مساحة بتكبر معك</span><h2>حديقتك، حكاية خير</h2><p>${m.points ? `${n(m.trees)} شجرة · ${n(m.houses)} بيت` : 'ابدأ بآية… وشوف بذرتك تكبر'}</p><span class="garden-home-link">زور حديقتك <span aria-hidden="true">←</span></span></div><div class="garden-home-art">${scene(state, uid || '', true)}</div></a>`;
   }
   function render() {
-    const m = metrics(state);
-    app.innerHTML = `<div class="garden-header"><div class="wrap"><a class="garden-back" href="#home">→ الرئيسية</a><span class="garden-eyebrow">قليلٌ دائم، وأثرٌ يكبر</span><h1>حديقة ${esc(S.user.name)}</h1><p>كل آية وذِكر، بيتركوا أثر حلو هون.</p></div></div>
-      <div class="wrap garden-page"><div class="garden-canvas"><div class="garden-scene-top"><span class="garden-stage">${m.stage.icon} ${m.stage.name}</span><button id="gardenLight" class="garden-light" aria-label="${state.night ? 'عرض الحديقة بالنهار' : 'عرض الحديقة بالليل'}" aria-pressed="${!!state.night}">${state.night ? '☀ نهار' : '☾ ليل'}</button></div>${scene(state, uid || '')}<div class="garden-caption"><span>جزيرتك الصغيرة، على مهلك</span><span>🌳 ${n(m.trees)} <span class="garden-dot">·</span> 🏡 ${n(m.houses)}</span></div></div>
-      <div class="garden-growth card"><div class="garden-next"><div><span class="garden-eyebrow">الفرحة الجاية</span><h2>${m.next.icon} ${m.next.name}</h2></div><span class="garden-remaining">باقي ${n(m.next.at - m.points)} نقطة نمو</span></div><div class="garden-meter" role="progressbar" aria-label="التقدّم للمعلم التالي" aria-valuenow="${m.progress}" aria-valuemin="0" aria-valuemax="100"><i style="width:${m.progress}%"></i></div><p>كل آية بتضيف ٣ نقاط نمو، وكل ٥ أذكار بتضيف نقطة.</p></div>
-      <div class="garden-stats"><div><span>📖</span><b>${n(m.quran)}</b><small>آية قرأتها</small></div><div><span>📿</span><b>${n(m.dhikr)}</b><small>ذِكر وتسبيحة</small></div><div><span>🌱</span><b>${n(m.points)}</b><small>نقطة نمو</small></div></div>
+    worldCleanup?.(); worldCleanup=null;
+    const m = metrics(state), world = GardenWorld, count = world.unlocked(m.points), next = world.threshold(count);
+    app.innerHTML = `<div class="garden-header"><div class="wrap"><a class="garden-back" href="#home">→ الرئيسية</a><span class="garden-eyebrow">عالم واسع، وخطوة كل يوم</span><h1>عالم ${esc(S.user.name)} الأخضر</h1><p>وراء كل غيمة، حيّ جديد بينتظر أثرك.</p></div></div>
+      <div class="wrap garden-page"><div class="world-summary"><span>🗺️ ${n(count)} حيّ مفتوح</span><span>🌱 ${n(m.points)} نقطة</span><button id="gardenLight" class="garden-light" aria-pressed="${!!state.night}">${state.night ? '☀ نهار' : '☾ ليل'}</button></div><div id="gardenWorld" class="world-shell ${state.night?'world-night':''}"></div>
+      <div class="garden-growth card"><div class="garden-next"><div><span class="garden-eyebrow">وراء الغيوم</span><h2>${count < world.COUNT ? 'الحيّ '+n(count+1) : 'اكتملت أحياء عالمك'}</h2></div><span class="garden-remaining">${count < world.COUNT ? 'باقي '+n(next-m.points)+' نقطة' : 'رحلتك بالقراءة مستمرّة'}</span></div><div class="garden-meter" role="progressbar" aria-label="فتح الحي التالي" aria-valuenow="${count < world.COUNT ? Math.floor(100*(m.points-world.threshold(count-1))/(next-world.threshold(count-1))) : 100}" aria-valuemin="0" aria-valuemax="100"><i style="width:${count < world.COUNT ? Math.min(100,100*(m.points-world.threshold(count-1))/(next-world.threshold(count-1))) : 100}%"></i></div><p>كل آية ٣ نقاط، وكل ٥ أذكار نقطة. الأحياء تنفتح تلقائياً، والنقاط ما بتنصرف.</p></div>
+      <div class="garden-stats"><div><span>📖</span><b>${n(m.quran)}</b><small>آية قرأتها</small></div><div><span>📿</span><b>${n(m.dhikr)}</b><small>ذِكر وتسبيحة</small></div><div><span>🏘️</span><b>${n(world.plots(count-1))}</b><small>مساحة بآخر حيّ</small></div></div>
       <div class="garden-actions"><a class="btn" href="#quran">📖 اقرأ قرآن</a><a class="btn ghost" href="#read-morning">📿 اقرأ أذكار</a></div>
-      <div class="garden-section-title"><h2>من بذرة… لمدينة</h2><span>رحلتك الخاصة</span></div><div class="garden-milestones">${milestones.map(x => `<div class="garden-milestone ${m.points >= x.at ? 'unlocked' : ''}"><span>${x.icon}</span><div><b>${x.name}</b><small>${m.points >= x.at ? x.detail : `عند ${n(x.at)} نقطة نمو`}</small></div><span class="garden-lock" aria-label="${m.points >= x.at ? 'مفتوح' : 'لم يُفتح بعد'}">${m.points >= x.at ? '✓' : '○'}</span></div>`).join('')}</div>
-      <details class="garden-help"><summary>كيف بتكبر حديقتي؟</summary><p>بعد قراءة القرآن، افتح «أضف قراءتك للحديقة» بسورة القرآن وحدّد الآيات اللي قرأتها. الآية بتنحسب مرّة باليوم على هالجهاز، وفتح الصفحة لحاله ما بيزيد التقدّم.</p><p>الأذكار بتزيد مع العدّ أو تأكيد إتمام الورد، والسبحة مع كل تسبيحة. التأكيد ما بيحسب الأذكار المعدودة مرّة تانية. بتقدر تكمّل بلا نت، وحديقتك ما بتخسر شي إذا غبت.</p><p>النمو هون تشجيع بصري على الاستمرار، مش مقياس للأجر أو للإيمان. التقدّم بيبدأ من وقت إضافة الحديقة.</p></details><p class="garden-sync" id="gardenSync" role="status">${status()}</p></div>`;
+      <details class="garden-help"><summary>كيف بستكشف عالمي؟</summary><p>اسحب الخريطة أو استعمل الأسهم والتكبير. اضغط على حيّ مفتوح لتدخل مساحاته، وعلى مساحة لتشوفها عن قرب. زر «الخريطة» بيرجّعك للأحياء. الغيوم بتختفي تلقائياً لما تجمع النقاط المطلوبة.</p><p>في ١٠ آلاف حيّ و٨ بيئات متنوّعة. أول حيّ فيه ٤ مساحات، وكل حيّ جديد فيه ٤ مساحات إضافية. المساحات بتعمر مع تقدّمك نحو الحيّ التالي، وكل حيّ بيحتاج مجهود أكتر من السابق.</p><p>بعد قراءة القرآن، حدّد الآيات من «أضف قراءتك للحديقة» ضمن السورة. الآية بتنحسب مرّة باليوم على هالجهاز. الأذكار والسبحة بتنحسب مع العدّ، والتأكيد ما بيحسب نفس الورد مرّتين.</p><p>النمو تشجيع على الاستمرار، مش مقياس للأجر أو الإيمان. غيابك ما بيحذف التقدّم.</p></details>
+      <div class="card world-backup"><h2>نسخة من عالمك 💾</h2><p>حديقتك على هالجهاز فقط. حذف بيانات التطبيق أو المتصفّح بيمسحها، وما بتنتقل تلقائياً لجهاز تاني. صدّر نسخة واحتفظ فيها، واسترجعها بنفس الحساب.</p><button class="btn sm" id="gardenExport">صدّر نسخة احتياطية</button> <button class="btn sm ghost" id="gardenImport">استرجع نسخة</button><input id="gardenFile" type="file" accept="application/json,.json" hidden><p id="gardenBackupResult" role="status"></p></div><p class="garden-sync" id="gardenSync" role="status">${status()}</p></div>`;
+    worldCleanup = world.mount(document.getElementById('gardenWorld'), {points:m.points,night:state.night,view:worldView,onSelect(target,plot){
+      const local = {...blank(),quran:Math.floor(plot.points/3),night:state.night};
+      target.innerHTML=`<h3>${esc(plot.title)}</h3><div class="garden-canvas">${scene(local,(uid||'')+':'+plot.district+':'+plot.plot)}</div><p>كلّ ما تقرأ أكتر، بتعمر مساحات هالحيّ أكتر.</p>`;
+    }});
     document.getElementById('gardenLight').onclick = () => {
       const account = uid;
       locked(account, () => { if (account !== uid) return; absorbStored(); state.night = !state.night; persist(); render(); }).catch(console.error);
     };
+    const backupBox=document.createElement('details');backupBox.className='garden-help';
+    backupBox.innerHTML='<summary>نسخة نصية للموبايل أو إذا التنزيل ما اشتغل</summary><p>صدّر نسخة ليظهر النص هون، أو الصق نسخة سابقة ثم اضغط استرجاع النص. النسخ والاسترجاع بينقلوا لقطة من التقدّم؛ ما بيدمجوا نشاط جهازين منفصلين.</p><textarea class="in" id="gardenBackupText" dir="ltr" rows="4" aria-label="نص النسخة الاحتياطية" spellcheck="false"></textarea><button class="btn sm ghost" id="gardenRestoreText">استرجاع النص</button>';
+    document.getElementById('gardenBackupResult').before(backupBox);
+    document.getElementById('gardenExport').onclick = async () => {
+      const payload={format:'thikr-local-world-v1',account:uid,savedAt:new Date().toISOString(),state};
+      const text=JSON.stringify(payload);document.getElementById('gardenBackupText').value=text;backupBox.open=true;
+      if(typeof NATIVE!=='undefined' && NATIVE){document.getElementById('gardenBackupResult').textContent='انسخ النص واحفظه عندك كنسخة احتياطية، أو شاركه من النافذة.';try{await NP.Share.share({title:'نسخة حديقة ذِكر',text});}catch{}return;}
+      const url=URL.createObjectURL(new Blob([text],{type:'application/json'}));
+      const link=document.createElement('a');link.href=url;link.download='thikr-garden-backup.json';link.click();setTimeout(()=>URL.revokeObjectURL(url),10000);
+      document.getElementById('gardenBackupResult').textContent='إذا اكتمل التنزيل، احتفظ بالملف بمكان آمن. فيه تقدّم الحديقة فقط.';
+    };
+    document.getElementById('gardenImport').onclick=()=>document.getElementById('gardenFile').click();
+    async function restoreText(text,account){
+      if(text.length>100000)throw new Error('ملف النسخة كبير أو غير صالح.');
+      const backup=JSON.parse(text);
+      if(backup.format!=='thikr-local-world-v1'||backup.account!==account||!backup.state||typeof backup.state!=='object')throw new Error('اختار نسخة حديقة خاصة بنفس الحساب.');
+      await locked(account,()=>{if(uid!==account)return;absorbStored();state=mergeBackup(state,backup.state);if(!persist())throw new Error('تعذّر حفظ النسخة على الجهاز؛ احتفظ بملف النسخة.');render();toast('تم استرجاع النسخة مع الاحتفاظ بتقدّمك الحالي ✓');});
+    }
+    document.getElementById('gardenRestoreText').onclick=async()=>{const account=uid;try{await restoreText(document.getElementById('gardenBackupText').value,account);}catch(e){if(uid===account)toast(e.message||'نص النسخة غير صالح');}};
+    document.getElementById('gardenFile').onchange=async e=>{
+      const file=e.target.files?.[0],account=uid;if(!file)return;
+      try{
+        if(file.size>100000)throw new Error('ملف النسخة كبير أو غير صالح.');
+        await restoreText(await file.text(),account);
+      }catch(error){if(uid===account)toast(error.message||'تعذّر قراءة النسخة الاحتياطية');}
+    };
   }
+
   root.Garden = {
     init, reset, render, homeCard,
-    resumeSync() { sync(true); },
+    resumeSync() { /* Local-only: retained for existing app lifecycle callers. */ },
     recordQuran(from, to) { const day = localDay(); return mutate(s => creditQuran(s, day, from, to)); },
     recordDhikr(kind, completed, day = localDay()) { return mutate(s => creditDhikr(s, day, kind, completed)); },
     tasbih() { return mutate(s => { if (s.dhikr === MAX) return 0; s.dhikr++; s.dirty = true; return 1; }); },
   };
-  addEventListener('online', () => { if (state.dirty) schedule(); });
-  document.addEventListener('visibilitychange', () => { if (!document.hidden && uid) { absorbStored(); schedule(); refreshView(); } });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && uid) { absorbStored(); refreshView(); } });
   addEventListener('storage', e => { if (uid && e.key === key()) { absorbStored(); refreshView(); } });
 })(typeof window !== 'undefined' ? window : null);
