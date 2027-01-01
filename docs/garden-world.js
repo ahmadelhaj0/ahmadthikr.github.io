@@ -29,20 +29,29 @@
     return out;
   }
   function art(id,development,night){
-    const t=themes[id%8],seed=(id*2654435761)>>>0;
-    development=Math.max(0,Math.min(1,development));
-    let shapes='';
-    for(let k=0;k<16;k++){
-      const x=27+(k%4)*42+((seed+k*13)%13),y=37+Math.floor(k/4)*30;
-      if(k<8 && development>=.5 && k<Math.min(8,1+Math.floor((development-.5)*14)))shapes+=`<g data-growth="house" transform="translate(${x} ${y})"><path d="M-10 0V-15H11V0Z" fill="#fff0d0"/><path d="M-14-15L0-27L15-15Z" fill="${t[2]}"/><path d="M-2 0V-8H3V0" stroke="#9c7d59" stroke-width="4"/><rect x="5" y="-12" width="3" height="4" fill="${night?'#ffdc76':'#8abfc4'}"/></g>`;
-      if(k>=8 && development>=.2 && k-8<Math.min(8,1+Math.floor((development-.2)*12)))shapes+=`<g data-growth="tree" transform="translate(${x} ${y})"><path d="M0 1V-15" stroke="#85724d" stroke-width="3"/><${id%3===0?'path d="M0-30L-11-8H11Z"':'ellipse cy="-17" rx="10" ry="13"'} fill="${k%2?t[2]:'#78a676'}"/></g>`;
-    }
-    if(development>0 && development<.2)shapes+='<g data-growth="seed" transform="translate(105 92)"><ellipse cy="12" rx="20" ry="6" fill="#ad9b75"/><path d="M0 12V-7" stroke="#5b8851" stroke-width="3"/><path d="M0 0Q-20-1-12-15Q1-13 0 0M0-5Q4-24 17-17Q21-5 0-5" fill="#77a45c"/></g>';
-    if(development>=.8)shapes+='<g data-growth="flowers" fill="#efadc2"><circle cx="28" cy="147" r="4"/><circle cx="40" cy="150" r="3"/><circle cx="190" cy="60" r="4"/><circle cx="199" cy="69" r="3"/></g>';
-    return `<svg viewBox="0 0 220 170" aria-hidden="true"><rect x="2" y="2" width="216" height="166" rx="25" fill="${night?'#36574f':t[1]}"/>${development>=.3?'<path d="M-10 110Q85 30 230 100" fill="none" stroke="#a3d2d5" stroke-width="21"/>':''}${development>=.5?'<path d="M20 154Q100 100 200 20M20 60L205 134" fill="none" stroke="#eddfba" stroke-width="9"/>':''}${shapes}${development===1?'<g data-growth="complete"><circle cx="170" cy="135" r="13" fill="#ede2c5"/><circle cx="170" cy="135" r="8" fill="#8dc8cb"/></g>':''}</svg>`;
+    const t=themes[id%8],seed=(id*2654435761)>>>0,p=Math.max(0,Math.min(1,development));
+    const leaf=night?'#426e62':['#4f8871','#60917a','#698c66','#3e786b','#64946b','#698c79','#548977','#71925d'][id%8];
+    const roof=['#bc816a','#668f98','#b28191','#69867d','#bc9d70','#a57e9d','#7f92a6','#9d9669'][id%8];
+    const grass=night?'#547866':t[1],windowColor=night?'#ffdda0':'#a9d5d0';
+    const objects=[];
+    const tree=(x,y,k)=>{
+      const pine=(id+k)%4===0,palm=id%8===4;
+      return `<g data-growth="tree" transform="translate(${x} ${y})"><ellipse cy="4" rx="16" ry="7" fill="#254f43" opacity=".17"/><path d="M0 3Q-2-10 0-30" stroke="#8d7455" stroke-width="5" stroke-linecap="round"/>${palm?`<path d="M0-27Q-22-47-30-23Q-16-31 0-27M0-27Q18-51 32-28Q12-34 0-27M0-27Q-3-59-18-48Q-8-43 0-27M0-27Q17-62 23-47Q10-41 0-27" fill="${leaf}"/>`:pine?`<path d="M0-64L-16-36H-10L-23-19H-13L-26-5Q0 4 26-5L13-19H23L10-36H16Z" fill="${leaf}"/><path d="M0-64L0-1Q14 2 26-5L13-19H23L10-36H16Z" fill="#285d51" opacity=".34"/><path d="M-9-26L-17-15M-4-49L-11-36" stroke="#b6cf94" stroke-width="3" opacity=".6"/>`:`<ellipse cy="-33" rx="22" ry="26" fill="${leaf}"/><ellipse cx="-12" cy="-27" rx="13" ry="16" fill="${leaf}"/><ellipse cx="14" cy="-28" rx="12" ry="17" fill="${leaf}"/><ellipse cx="-7" cy="-43" rx="12" ry="13" fill="#a5c68b" opacity=".6"/><path d="M8-52Q30-31 12-10Q24-10 26-28Q24-46 8-52" fill="#254f43" opacity=".18"/>${p>=.8&&k%2===0?'<g fill="#f0b5b5"><circle cx="-14" cy="-33" r="3"/><circle cx="2" cy="-46" r="3"/><circle cx="13" cy="-25" r="3"/></g>':''}`}</g>`;
+    };
+    const house=(x,y,k)=>`<g data-growth="house" transform="translate(${x} ${y})"><ellipse cy="7" rx="34" ry="12" fill="#315747" opacity=".15"/><path d="M-25-34L0-21V12L-25-1Z" fill="${night?'#b3b49a':'#dbc9a8'}"/><path d="M0-21L31-37V-4L0 12Z" fill="${night?'#dad3ac':'#fff0d3'}"/><path d="M-31-35L-7-58L37-38L0-18Z" fill="${roof}"/><path d="M-7-58L37-38L0-18L-14-40Z" fill="#fff" opacity=".16"/><path d="M-31-35L0-18L37-38" fill="none" stroke="#684d42" stroke-opacity=".35" stroke-width="2"/><path d="M-17-48V-62L-10-65L-3-61V-51" fill="#c3ad8f"/><path d="M-10-65V-53L-3-51V-61" fill="#ead8b8"/><path d="M-23-33L-2-22M5-25L28-36" stroke="#fbefce" stroke-width="2" opacity=".6"/><path d="M10 7V-7Q16-17 22-13V1" fill="#8c7760"/><path d="M12 6V-6Q16-12 19-10V2" fill="${night?'#e9ba75':'#637f79'}"/><circle cx="18" cy="-1" r="1" fill="#efda97"/><path d="M-18-27V-13L-8-8V-22Z" fill="${windowColor}"/><path d="M-13-25V-10M-18-20L-8-15" stroke="#faf0d2" stroke-width="1.5"/><path d="M5-22V-13L12-17V-26Z" fill="${windowColor}"/><path d="M-21-11L-7-4V0L-21-7Z" fill="#b08464"/><g fill="#64915f"><circle cx="-19" cy="-12" r="4"/><circle cx="-12" cy="-8" r="4"/></g>${p>=.8?'<g fill="#e7a4a3"><circle cx="-19" cy="-15" r="2.5"/><circle cx="-11" cy="-11" r="2"/></g>':''}${k%2?'<path d="M31-5L39-1L9 15L0 12" fill="#c4b48b"/>':''}</g>`;
+    const treeSites=[[99,123],[146,105],[229,111],[280,145],[302,188],[91,194],[132,224],[251,231]];
+    const houseSites=[[178,144],[242,176],[166,207],[218,229]];
+    const treeCount=p<.2?0:Math.min(8,1+Math.floor((p-.2)*10));
+    const houseCount=p<.5?0:Math.min(4,1+Math.floor((p-.5)*6));
+    for(let k=0;k<treeCount;k++){const [x,y]=treeSites[k];objects.push({y,svg:tree(x+seed%5,y,k)});}
+    for(let k=0;k<houseCount;k++){const [x,y]=houseSites[k];objects.push({y,svg:house(x,y,k)});}
+    if(p>0&&p<.2)objects.push({y:178,svg:'<g data-growth="seed" transform="translate(180 177)"><ellipse cy="7" rx="22" ry="8" fill="#9a8965" opacity=".4"/><ellipse cy="5" rx="15" ry="5" fill="#c3b185"/><path d="M0 5V-16" stroke="#628153" stroke-width="4" stroke-linecap="round"/><path d="M0-5Q-24-4-20-24Q-1-26 0-5M0-12Q4-35 23-28Q25-10 0-12" fill="#83ad6f"/><path d="M0-5L-13-18M0-12L15-23" stroke="#aecb8a" stroke-width="1.5"/></g>'});
+    objects.sort((a,b)=>a.y-b.y);
+    return `<svg class="world-land-art" viewBox="0 0 360 290" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><rect width="360" height="290" rx="24" fill="${night?'#193b3b':'#edf2e8'}"/><circle cx="294" cy="46" r="18" fill="${night?'#f3e2ae':'#f1deb0'}"/>${night?'<circle cx="302" cy="40" r="16" fill="#193b3b"/><g fill="#bed1ba"><circle cx="74" cy="36" r="1.5"/><circle cx="159" cy="53" r="1.5"/><circle cx="232" cy="27" r="1.5"/></g>':'<path d="M47 61Q40 49 56 47Q62 28 78 39Q93 34 99 49Q115 48 114 61" fill="#fff" opacity=".8"/>'}<ellipse cx="184" cy="257" rx="145" ry="18" fill="#1f4c40" opacity=".13"/><path d="M33 165Q29 148 46 137L149 81Q177 66 205 81L318 143Q339 154 327 174V195Q329 206 312 216L213 271Q185 284 157 271L47 211Q32 203 33 190Z" fill="${night?'#5a6f55':'#afad80'}"/><path d="M33 169L171 243Q185 251 202 242L328 171V195Q329 206 312 216L213 271Q185 284 157 271L47 211Q32 203 33 190Z" fill="${night?'#4a6654':'#929c70'}"/><path d="M46 137L149 81Q177 66 205 81L318 143Q341 157 319 174L213 236Q184 252 157 237L47 178Q22 160 46 137Z" fill="${grass}"/><path d="M47 140L154 85Q180 73 202 86L315 147" fill="none" stroke="${night?'#90a482':'#e1e8be'}" stroke-width="4" opacity=".75"/><path d="M55 183L158 240Q183 253 208 242" fill="none" stroke="#c7cca0" stroke-width="2" opacity=".45"/><path d="M81 159Q128 128 179 150T285 178" fill="none" stroke="${night?'#648773':'#a4be8c'}" stroke-width="30" opacity=".35"/>${p>=.3?'<path d="M84 120Q134 140 116 171Q98 201 150 229" fill="none" stroke="#679fa3" stroke-width="18"/><path d="M84 120Q134 140 116 171Q98 201 150 229" fill="none" stroke="#b3d9cf" stroke-width="10"/><path d="M109 145l7 4m-8 43l8 4m10 18l7 4" stroke="#e3eee1" stroke-width="2"/>':''}${p>=.5?'<path d="M144 110Q196 150 164 183T238 215" fill="none" stroke="#d8cdab" stroke-width="13"/><path d="M145 110Q197 150 165 183T238 215" fill="none" stroke="#f0e4c5" stroke-width="8"/><g transform="translate(117 173) rotate(15)"><path d="M-18 0Q0-13 18 0V10Q0-3-18 10Z" fill="#ad8e68"/><path d="M-18-3Q0-16 18-3M-18-7V9M0-14V1M18-7V9" stroke="#f3dfb8" stroke-width="2.5" fill="none"/></g>':''}<g fill="${night?'#8c9d7c':'#d7dbb4'}"><ellipse cx="70" cy="170" rx="6" ry="3"/><ellipse cx="265" cy="119" rx="5" ry="3"/><ellipse cx="284" cy="215" rx="7" ry="3"/></g>${objects.map(o=>o.svg).join('')}${p>=.8?'<g data-growth="flowers"><g stroke="#68905f" stroke-width="2"><path d="M73 202v-9m8 14v-10m186 33v-10m9 5v-9"/></g><g fill="#f0b3aa"><circle cx="73" cy="192" r="4"/><circle cx="82" cy="197" r="3.5"/><circle cx="267" cy="220" r="4"/><circle cx="276" cy="216" r="3"/></g></g>':''}${p===1?'<g data-growth="complete" transform="translate(203 177)"><ellipse cy="6" rx="16" ry="9" fill="#adad86"/><ellipse cy="2" rx="16" ry="8" fill="#f1e5c5"/><ellipse rx="11" ry="5" fill="#82bcb8"/><path d="M0 0V-15" stroke="#eee2bf" stroke-width="5"/><ellipse cy="-15" rx="9" ry="4" fill="#f6edcf"/><path d="M-6-13Q-13-9-8-1M6-13Q13-9 8-1" stroke="#c9e7da" stroke-width="2" fill="none"/></g>':''}</svg>`;
   }
+
   function mount(host,{points,night,onSelect,view={}}){
-    let district=null, size=184, cx=0,cy=0,selected=0,drag=null, moved=false,frame=0;
+    let district=null, size=184, cx=0,cy=0,selected=0,drag=null, moved=false,frame=0,scrollFrame=0;
     const count=unlocked(points),frontier=count-1;
     let start=position(frontier);cx=start.x;cy=start.y;
     if(view.ready){district=Number.isInteger(view.district)&&view.district>=0&&view.district<count?view.district:null;size=view.size||184;cx=view.cx||0;cy=view.cy||0;}
@@ -75,7 +84,17 @@
       }else{
         selected=i;const growth=plotProgress(points,district,i);
         onSelect(detail,{district,plot:selected,growth,title:name(district)+' — مساحة '+(i+1).toLocaleString('ar-EG')});
-        detail.scrollIntoView({block:'start',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});
+        const behavior=matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth';
+        // Scroll only this page to the selected plot's heading, never its ancestors.
+        const show=detail.querySelector('.plot-showcase')||detail;
+        show.focus?.({preventScroll:true});
+        if(scrollFrame)cancelAnimationFrame(scrollFrame);
+        scrollFrame=requestAnimationFrame(()=>{
+          scrollFrame=0;
+          if(show.isConnected)root.scrollTo({top:Math.max(0,root.scrollY+show.getBoundingClientRect().top-24),behavior});
+        });
+        const back=detail.querySelector('[data-return-map]');
+        if(back)back.onclick=()=>{root.scrollTo({top:Math.max(0,root.scrollY+map.getBoundingClientRect().top-24),behavior});map.focus({preventScroll:true});};
       }
     }
     tiles.onclick=e=>{const tile=e.target.closest('[data-tile]');if(tile&&(!moved||e.detail===0))select(+tile.dataset.tile);};
@@ -96,7 +115,7 @@
     let observer;
     if(typeof ResizeObserver!=='undefined'){observer=new ResizeObserver(()=>{if(!host.isConnected){observer.disconnect();return;}schedule();});observer.observe(map);}
     draw();
-    return ()=>{observer?.disconnect();if(frame)cancelAnimationFrame(frame);};
+    return ()=>{observer?.disconnect();if(frame)cancelAnimationFrame(frame);if(scrollFrame)cancelAnimationFrame(scrollFrame);};
   }
   const api={COUNT,threshold,unlocked,plots,districtProgress,plotProgress,position,index,visible,art,mount};
   if(typeof module!=='undefined'&&module.exports)module.exports=api;

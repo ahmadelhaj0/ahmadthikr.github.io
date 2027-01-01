@@ -69,3 +69,19 @@
 .world-night .world-detail{color:#edf5e9}
 .world-night .world-locked-note{color:#edf5e9;background:#34564a}
 .world-night .world-tile.plot-active{border-color:#f5d47f}
+.world-land-art{display:block;width:100%;height:auto}
+.garden-page{overflow-anchor:none}
+.world-map{background-color:#dce6d5;background-image:radial-gradient(ellipse at 15% 20%,#f1f2dc88,transparent 60%),radial-gradient(#96ad8855 1px,transparent 1px);background-size:auto,20px 20px}
+.world-tile{background:#f8f7ec;border-color:#d5dfcb;border-radius:22px;padding:5px 5px 9px;box-shadow:0 5px 0 #82947628,0 12px 20px #36523d12}
+.world-tile svg{border-radius:17px}.world-tile b{font-size:11px}.world-tile small{font-size:9px}
+.world-detail:not(:empty){padding:16px 12px 20px;background:linear-gradient(180deg,#dfe8d8,#edf0e4)}
+.plot-showcase{border:1px solid #bdceb3;border-radius:25px;background:#fbfaf2;overflow:hidden;color:#294e3b;box-shadow:0 12px 24px #274b3512;outline:none}
+.plot-showcase:focus-visible{outline:2px solid #b79a54;outline-offset:3px}
+.plot-title{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:15px 17px;border-bottom:1px solid #e0e6d5}
+.plot-eyebrow{display:block;font-size:10px;letter-spacing:.5px;color:#6c805f;margin-bottom:4px}.world-detail .plot-title h3{font-size:14px;line-height:1.7;margin:0}
+.plot-number{display:grid;place-items:center;flex-shrink:0;width:37px;height:37px;border-radius:13px;background:#e8ecd9;border:1px solid #d1d9bd;font-size:17px;font-weight:800;color:#527046}
+.plot-illustration{position:relative;padding:6px 7px 0;background:#edf2e8}.plot-illustration .world-land-art{max-height:390px;object-fit:contain}
+.plot-stage{position:absolute;bottom:12px;right:16px;padding:5px 10px;background:#fffaf0e8;border:1px solid #d5dfc8;border-radius:20px;font-size:10px;color:#466149}
+.plot-footer{padding:15px 17px 17px}.plot-progress-label{display:flex;justify-content:space-between;font-size:11px;gap:10px}.plot-footer progress{width:100%;height:7px;accent-color:#75945e}.world-detail .plot-footer p{font-size:11px;line-height:1.9;margin:9px 0 13px}.plot-footer .btn{min-height:40px}
+.world-night .world-detail:not(:empty){background:linear-gradient(180deg,#24423b,#1a3731)}.world-night .plot-showcase{background:#24483d;border-color:#60846a;color:#ecf1dd}.world-night .plot-title{border-color:#3f6250}.world-night .plot-eyebrow{color:#b4caa4}.world-night .plot-number{background:#385b48;border-color:#69846b;color:#e7dcb6}.world-night .plot-illustration{background:#193b3b}.world-night .plot-stage{background:#294c40ed;color:#f1e4c0;border-color:#718968}
+@media(prefers-reduced-motion:no-preference){.plot-showcase{animation:plot-arrive .25s ease-out}@keyframes plot-arrive{from{opacity:.5}to{opacity:1}}}

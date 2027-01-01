@@ -1,5 +1,5 @@
 // Service Worker — تشغيل بدون نت + استقبال الإشعارات
-const CACHE = 'thikr-v14-night-controls';
+const CACHE = 'thikr-v15-land-design';
 const asset = path => new URL(path, self.registration.scope).href;
 // Only a complete usable shell may replace the previous version. Missing optional
 // icons/manifest/Capacitor must never reject the whole offline installation.
