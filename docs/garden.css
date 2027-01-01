@@ -56,3 +56,16 @@
 .world-tile{position:absolute;border:1px solid #ffffffba;border-radius:20px;background:#f3f5e9;color:#234732;box-shadow:0 7px 0 #75966a30,0 12px 24px #304f3615;padding:6px;cursor:pointer;direction:rtl;overflow:hidden;user-select:none;font:inherit;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:2px}.world-tile svg{width:100%;min-height:0;flex:1;pointer-events:none}.world-tile b{font-size:11px;line-height:1.7}.world-tile small{font-size:9px;opacity:.8}.world-tile:focus-visible{outline:3px solid #967027;outline-offset:2px}.world-tile:hover{border-color:#88a76b}.world-tile.is-locked{background:linear-gradient(160deg,#f7faf8,#c8d6d5);border:1px dashed #a9bebb;box-shadow:0 7px 0 #849b9930}.world-fog{display:flex;flex-direction:column;justify-content:center;align-items:center;width:100%;height:100%;background:radial-gradient(ellipse at 22% 36%,#fff 0 24%,transparent 26%),radial-gradient(ellipse at 76% 28%,#ffffffaa 0 27%,transparent 29%);color:#596f70}.world-fog>span{font-size:36px;filter:drop-shadow(0 9px 5px #7c929222)}.world-fog small{font-size:10px;margin-top:8px}.world-compass{position:absolute;top:12px;right:12px;border-radius:30px;background:#ffffffd9;color:#31513e;padding:9px;pointer-events:none;font-size:12px}
 .world-arrows{display:flex;align-items:center;justify-content:center;gap:6px;padding:12px}.world-arrows span{font-size:10px;color:#58715b;text-align:center}.world-arrows button{min-width:40px;min-height:40px;padding:6px}.world-detail:not(:empty){padding:0 16px 16px}.world-detail h3{font-size:15px}.world-detail p{font-size:12px;line-height:1.8}.world-locked-note{text-align:center;border-radius:15px;background:#ffffff9e;padding:16px;font-size:14px;line-height:2}.world-backup{margin-top:16px}.world-backup h2{font-size:17px}.world-backup p{font-size:12px;line-height:1.9}.world-night{background:#213d3b;border-color:#48615b}.world-night .world-map{background-color:#193731}.world-night .world-heading,.world-night .world-arrows span{color:#c9ddcf}.world-night .world-tile:not(.is-locked){background:#2c5146;color:#ecf3da;border-color:#4f7161}.world-night .world-tile.is-locked{background:#59716f;color:#ecf3da}.world-night .world-fog{background:none;color:#e0eae5}
 @media(max-width:430px){.world-map{height:420px}.world-toolbar{gap:5px}.world-toolbar .btn{font-size:11px;padding:7px 9px}.world-arrows{gap:4px;padding:10px 6px}}
+/* Map controls follow the garden's own lighting, independently of app theme. */
+.world-shell .btn.ghost{color:#234732;background:#f3f5e9;border-color:#5c795d}
+.world-shell .btn.ghost:disabled{opacity:1;color:#647263;background:#e3e9dd;border-color:#a1af9c;cursor:default}
+.world-shell .btn.ghost:not(:disabled):hover{background:#dce8d4}
+.world-shell.world-night .btn.ghost{color:#f1f7ed;background:#34564a;border-color:#9abca4}
+.world-shell.world-night .btn.ghost:disabled{color:#bacbbf;background:#294339;border-color:#6d8c78}
+.world-shell.world-night .btn.ghost:not(:disabled):hover{background:#426b59}
+.world-shell .btn:focus-visible{outline:3px solid #ac791f;outline-offset:3px}
+.world-shell.world-night .btn:focus-visible{outline-color:#f5d47f}
+.world-locked-note{color:#234732}
+.world-night .world-detail{color:#edf5e9}
+.world-night .world-locked-note{color:#edf5e9;background:#34564a}
+.world-night .world-tile.plot-active{border-color:#f5d47f}
